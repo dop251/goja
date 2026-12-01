@@ -4356,3 +4356,40 @@ func BenchmarkGoIteratorForOf(b *testing.B) {
 		}
 	}
 }
+
+// runInterruptedNativeLoop runs script with a native function next, which interrupts the
+// runtime on its first call. It checks that the loop calling next stops at the interrupt.
+func runInterruptedNativeLoop(t *testing.T, script string, step, end func(rt *Runtime) Value) {
+	rt := New()
+	calls := 0
+	rt.Set("next", func(FunctionCall) Value {
+		calls++
+		if calls == 1 {
+			rt.Interrupt("halt")
+		}
+		if calls > 1000 {
+			return end(rt)
+		}
+		return step(rt)
+	})
+	_, err := rt.RunString(script)
+	var intErr *InterruptedError
+	if !errors.As(err, &intErr) {
+		t.Fatalf("expected an InterruptedError, got %v", err)
+	}
+	if calls > 1 {
+		t.Fatalf("the loop called next %d more times after the interrupt", calls-1)
+	}
+}
+
+func TestInterruptGlobalRegexpMatch(t *testing.T) {
+	runInterruptedNativeLoop(t, `var re = /a/g; re.exec = next; 'a'.match(re)`,
+		func(rt *Runtime) Value { return rt.ToValue([]interface{}{"a"}) },
+		func(*Runtime) Value { return _null })
+}
+
+func TestInterruptArrayFromNativeIterator(t *testing.T) {
+	runInterruptedNativeLoop(t, `Array.from({[Symbol.iterator]() { return {next: next} }})`,
+		func(rt *Runtime) Value { return rt.ToValue(map[string]interface{}{"value": 1, "done": false}) },
+		func(rt *Runtime) Value { return rt.ToValue(map[string]interface{}{"done": true}) })
+}
