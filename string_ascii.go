@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/dop251/goja/parser"
 	"github.com/dop251/goja/unistring"
@@ -289,8 +290,11 @@ func (s asciiString) StrictEquals(other Value) bool {
 
 func (s asciiString) baseObject(r *Runtime) *Object {
 	ss := r.getStringSingleton()
-	ss.value = s
-	ss.setLength()
+	// Storing s in ss.value allocates, so skip it when ss already holds the same string.
+	if v, ok := ss.value.(asciiString); !ok || len(v) != len(s) || unsafe.StringData(string(v)) != unsafe.StringData(string(s)) {
+		ss.value = s
+		ss.setLength()
+	}
 	return ss.val
 }
 
