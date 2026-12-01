@@ -680,6 +680,8 @@ func (r *Runtime) typedArrayProto_find(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
@@ -728,6 +730,8 @@ func (r *Runtime) typedArrayProto_findLast(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
@@ -776,6 +780,8 @@ func (r *Runtime) typedArrayProto_forEach(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
@@ -1401,7 +1407,7 @@ func (r *Runtime) typedArray_from(call FunctionCall) Value {
 			}
 			for idx, val := range values {
 				fc.Arguments[0], fc.Arguments[1] = val, intToValue(int64(idx))
-				val = mapFc(fc)
+				val = nilSafe(mapFc(fc))
 				ta._putIdx(idx, val)
 			}
 		}
@@ -1421,8 +1427,8 @@ func (r *Runtime) typedArray_from(call FunctionCall) Value {
 		}
 		for i := 0; i < length; i++ {
 			idx := valueInt(i)
-			fc.Arguments[0], fc.Arguments[1] = source.self.getIdx(idx, nil), idx
-			ta._putIdx(i, mapFc(fc))
+			fc.Arguments[0], fc.Arguments[1] = nilSafe(source.self.getIdx(idx, nil)), idx
+			ta._putIdx(i, nilSafe(mapFc(fc)))
 		}
 	}
 	return ta.val
@@ -1431,7 +1437,7 @@ func (r *Runtime) typedArray_from(call FunctionCall) Value {
 func (r *Runtime) typedArray_of(call FunctionCall) Value {
 	ta := r.typedArrayCreate(r.toObject(call.This), intToValue(int64(len(call.Arguments))))
 	for i, val := range call.Arguments {
-		ta._putIdx(i, val)
+		ta._putIdx(i, nilSafe(val))
 	}
 	return ta.val
 }
@@ -1488,7 +1494,7 @@ func (r *Runtime) typedArrayFrom(ctor, items *Object, mapFn, thisValue Value, ta
 			}
 			for idx, val := range values {
 				fc.Arguments[0], fc.Arguments[1] = val, intToValue(int64(idx))
-				val = mapFc(fc)
+				val = nilSafe(mapFc(fc))
 				ta._putIdx(idx, val)
 			}
 		}
@@ -1507,8 +1513,8 @@ func (r *Runtime) typedArrayFrom(ctor, items *Object, mapFn, thisValue Value, ta
 		}
 		for i := 0; i < length; i++ {
 			idx := valueInt(i)
-			fc.Arguments[0], fc.Arguments[1] = items.self.getIdx(idx, nil), idx
-			ta._putIdx(i, mapFc(fc))
+			fc.Arguments[0], fc.Arguments[1] = nilSafe(items.self.getIdx(idx, nil)), idx
+			ta._putIdx(i, nilSafe(mapFc(fc)))
 		}
 	}
 	return ta.val
