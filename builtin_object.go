@@ -583,7 +583,7 @@ func (r *Runtime) object_assign(call FunctionCall) Value {
 	to := call.Argument(0).ToObject(r)
 	if len(call.Arguments) > 1 {
 		for _, arg := range call.Arguments[1:] {
-			if arg != _undefined && arg != _null {
+			if arg != nil && arg != _undefined && arg != _null {
 				source := arg.ToObject(r)
 				for item, next := iterateEnumerableProperties(source)(); next != nil; item, next = next() {
 					to.setOwn(item.name, item.value, true)

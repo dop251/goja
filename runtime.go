@@ -870,7 +870,7 @@ func (r *Runtime) newPrimitiveObject(value Value, proto *Object, class string) *
 
 func (r *Runtime) builtin_Number(call FunctionCall) Value {
 	if len(call.Arguments) > 0 {
-		switch t := call.Arguments[0].(type) {
+		switch t := call.Argument(0).(type) {
 		case *Object:
 			primValue := t.toPrimitiveNumber()
 			if bigint, ok := primValue.(*valueBigInt); ok {
@@ -890,7 +890,7 @@ func (r *Runtime) builtin_Number(call FunctionCall) Value {
 func (r *Runtime) builtin_newNumber(args []Value, proto *Object) *Object {
 	var v Value
 	if len(args) > 0 {
-		switch t := args[0].(type) {
+		switch t := nilSafe(args[0]).(type) {
 		case *Object:
 			primValue := t.toPrimitiveNumber()
 			if bigint, ok := primValue.(*valueBigInt); ok {
@@ -911,7 +911,7 @@ func (r *Runtime) builtin_newNumber(args []Value, proto *Object) *Object {
 
 func (r *Runtime) builtin_Boolean(call FunctionCall) Value {
 	if len(call.Arguments) > 0 {
-		if call.Arguments[0].ToBoolean() {
+		if call.Argument(0).ToBoolean() {
 			return valueTrue
 		} else {
 			return valueFalse
@@ -924,7 +924,7 @@ func (r *Runtime) builtin_Boolean(call FunctionCall) Value {
 func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 	var v Value
 	if len(args) > 0 {
-		if args[0].ToBoolean() {
+		if nilSafe(args[0]).ToBoolean() {
 			v = valueTrue
 		} else {
 			v = valueFalse
@@ -998,10 +998,11 @@ func (r *Runtime) builtin_eval(call FunctionCall) Value {
 	if len(call.Arguments) == 0 {
 		return _undefined
 	}
-	if str, ok := call.Arguments[0].(String); ok {
+	arg := call.Argument(0)
+	if str, ok := arg.(String); ok {
 		return r.eval(str, false, false)
 	}
-	return call.Arguments[0]
+	return arg
 }
 
 func (r *Runtime) constructToCall(construct func(args []Value, proto *Object) *Object, proto *Object) func(call FunctionCall) Value {
@@ -2118,7 +2119,7 @@ func (r *Runtime) wrapReflectFunc(value reflect.Value) func(FunctionCall) Value 
 			}
 
 			v := reflect.New(t).Elem()
-			err := r.toReflectValue(a, v, &objectExportCtx{})
+			err := r.toReflectValue(nilSafe(a), v, &objectExportCtx{})
 			if err != nil {
 				panic(r.NewTypeError("could not convert function call parameter %d: %v", i, err))
 			}

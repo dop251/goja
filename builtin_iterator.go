@@ -344,7 +344,7 @@ func (r *Runtime) iteratorProto_reduce(call FunctionCall) Value {
 	var accumulator Value
 	var counter int64
 	if len(call.Arguments) > 1 {
-		accumulator = call.Arguments[1]
+		accumulator = call.Argument(1)
 	} else {
 		var ok bool
 		accumulator, ok = iterated.stepValue()
@@ -494,6 +494,7 @@ func (r *Runtime) iterator_concat(call FunctionCall) Value {
 	}
 	iterables := make([]iterable, len(call.Arguments))
 	for i, item := range call.Arguments {
+		item = nilSafe(item)
 		obj, ok := item.(*Object)
 		if !ok {
 			panic(r.NewTypeError("%s is not an object", item.String()))

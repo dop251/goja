@@ -109,7 +109,7 @@ func (r *Runtime) stringproto_iterator(call FunctionCall) Value {
 func (r *Runtime) string_fromcharcode(call FunctionCall) Value {
 	b := make([]byte, len(call.Arguments))
 	for i, arg := range call.Arguments {
-		chr := toUint16(arg)
+		chr := toUint16(nilSafe(arg))
 		if chr >= utf8.RuneSelf {
 			bb := make([]uint16, len(call.Arguments)+1)
 			bb[0] = unistring.BOM
@@ -120,7 +120,7 @@ func (r *Runtime) string_fromcharcode(call FunctionCall) Value {
 			bb1[i] = chr
 			i++
 			for j, arg := range call.Arguments[i:] {
-				bb1[i+j] = toUint16(arg)
+				bb1[i+j] = toUint16(nilSafe(arg))
 			}
 			return unicodeString(bb)
 		}
@@ -133,7 +133,7 @@ func (r *Runtime) string_fromcharcode(call FunctionCall) Value {
 func (r *Runtime) string_fromcodepoint(call FunctionCall) Value {
 	var sb StringBuilder
 	for _, arg := range call.Arguments {
-		num := arg.ToNumber()
+		num := nilSafe(arg).ToNumber()
 		var c rune
 		if numInt, ok := num.(valueInt); ok {
 			if numInt < 0 || numInt > utf8.MaxRune {
@@ -246,7 +246,7 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 		allAscii = false
 	}
 	for i, arg := range call.Arguments {
-		a, u := devirtualizeString(arg.toString())
+		a, u := devirtualizeString(nilSafe(arg).toString())
 		if u != nil {
 			allAscii = false
 			totalLen += u.Length()
