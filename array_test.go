@@ -148,3 +148,26 @@ func TestArrayProtoUnscopables(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestArrayProtoAtLengthBeforeIndex(t *testing.T) {
+	const SCRIPT = `
+	var order = [];
+	var obj = {
+		get length() {
+			order.push("length");
+			return 2;
+		},
+		0: "a",
+		1: "b"
+	};
+	var index = {
+		valueOf: function() {
+			order.push("index");
+			return -1;
+		}
+	};
+	assert.sameValue(Array.prototype.at.call(obj, index), "b", "result");
+	assert(compareArray(order, ["length", "index"]), "order: " + order);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
