@@ -6028,6 +6028,25 @@ func TestClassNamedEval(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestClassComputedFieldNamedEval(t *testing.T) {
+	const SCRIPT = `
+	const strKey = "k";
+	const symKey = Symbol("s");
+	class C {
+		[strKey] = () => {};
+		static [strKey] = function () {};
+		[symKey] = function () {};
+		["named"] = function foo() {};
+	}
+	const c = new C();
+	assert.sameValue(c[strKey].name, "k", "instance arrow");
+	assert.sameValue(C[strKey].name, "k", "static function");
+	assert.sameValue(c[symKey].name, "[s]", "symbol key");
+	assert.sameValue(c.named.name, "foo", "named function keeps its name");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestClassNonDerived(t *testing.T) {
 	const SCRIPT = `
 	function initF() {
