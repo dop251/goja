@@ -1376,6 +1376,22 @@ func TestProxyEnumerableSymbols(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, valueTrue, t)
 }
 
+func TestProxyForInPrototype(t *testing.T) {
+	const SCRIPT = `
+	var target = {pp: 1};
+	Object.defineProperty(target, "hidden", {value: 2, enumerable: false, configurable: true});
+	var obj = Object.create(new Proxy(target, {}));
+	obj.own = 1;
+	var keys = [];
+	for (var k in obj) {
+	  keys.push(k);
+	}
+	compareArray(keys, ["own", "pp"]);
+	`
+
+	testScriptWithTestLib(SCRIPT, valueTrue, t)
+}
+
 func TestProxyUnicodeProps(t *testing.T) {
 	const SCRIPT = `
     const proxy = new Proxy({}, {

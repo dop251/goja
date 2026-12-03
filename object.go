@@ -1278,6 +1278,14 @@ func (i *recursivePropIter) next() (propIterItem, iterNextFunc) {
 		name := item.name.string()
 		if _, exists := i.seen[name]; !exists {
 			i.seen[name] = struct{}{}
+			if item.enumerable == _ENUM_UNKNOWN && item.value == nil {
+				// Resolve the property on the object the key came from (which may be
+				// a prototype), not on the object being enumerated.
+				item.value = i.o.getOwnPropStr(name)
+				if item.value == nil {
+					continue
+				}
+			}
 			return item, i.next
 		}
 	}
