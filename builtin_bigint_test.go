@@ -189,6 +189,20 @@ assert.sameValue(BigInt.asUintN(undefined, 5n), 0n, "asUintN undefined bits");
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestBigIntAsIntNLargeBits(t *testing.T) {
+	const SCRIPT = `
+assert.sameValue(BigInt.asIntN(2 ** 53 - 1, 1n << 63n), 1n << 63n, "asIntN max bits positive");
+assert.sameValue(BigInt.asIntN(2 ** 53 - 1, -(1n << 63n)), -(1n << 63n), "asIntN max bits negative");
+assert.sameValue(BigInt.asUintN(2 ** 53 - 1, 1n << 63n), 1n << 63n, "asUintN max bits");
+assert.sameValue(BigInt.asIntN(2 ** 48, 5n), 5n, "asIntN large bits");
+assert.sameValue(BigInt.asUintN(2 ** 48, 5n), 5n, "asUintN large bits");
+assert.sameValue(BigInt.asIntN(64, -(1n << 63n)), -(1n << 63n), "asIntN min value");
+assert.sameValue(BigInt.asIntN(64, 1n << 63n), -(1n << 63n), "asIntN wraps");
+assert.sameValue(BigInt.asIntN(0, 0n), 0n, "asIntN zero bits");
+`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func BenchmarkBigIntHash(b *testing.B) {
 	v := (*valueBigInt)(big.NewInt(4564376546398675))
 	h := &maphash.Hash{}
