@@ -214,6 +214,11 @@ func (a *sparseArrayObject) setOwnStr(name unistring.String, val Value, throw bo
 		return a._setOwnIdx(idx, val, throw)
 	} else {
 		if name == "length" {
+			if !a.lengthProp.writable {
+				// OrdinarySetWithOwnDescriptor: a non-writable data property fails before any conversion.
+				a.val.runtime.typeErrorResult(throw, "length is not writable")
+				return false
+			}
 			return a.setLength(a.val.runtime.toLengthUint32(val), throw)
 		} else {
 			return a.baseObject.setOwnStr(name, val, throw)
