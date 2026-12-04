@@ -1,7 +1,9 @@
 package goja
 
 import (
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRegexp1(t *testing.T) {
@@ -1068,6 +1070,60 @@ func TestRegExpEscape(t *testing.T) {
 	assert(new RegExp("^(a)\\1" + RegExp.escape("0") + "$").test("aa0"), "after a back reference");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestRegexpMatchTimeout(t *testing.T) {
+	// https://github.com/dop251/goja/issues/901
+	// A match that backtracks catastrophically must be bounded by the runtime
+	// timeout, and the resulting error must be a catchable RangeError.
+	const SCRIPT = `
+	const s = "a".repeat(26) + "!";
+	assert.throws(RangeError, () => /^(?=a)(a+)+$/.test(s), "literal");
+	assert.throws(RangeError, () => new RegExp("^(?=a)(a+)+$").test(s), "constructor");
+	assert.throws(RangeError, () => s.match(/^(?=a)(a+)+$/), "match");
+	assert.throws(RangeError, () => s.replace(/^(?=a)(a+)+$/, ""), "replace");
+	assert.throws(RangeError, () => s.split(/^(?=a)(a+)+$/), "split");
+	assert.throws(RangeError, () => s.search(/^(?=a)(a+)+$/), "search");
+
+	// The runtime stays usable after a timeout.
+	assert.sameValue(/a+/.test("aaa"), true, "after timeout");
+	`
+	vm := New()
+	vm.SetRegexpMatchTimeout(50 * time.Millisecond)
+	vm.testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestRegexpMatchTimeoutDefaultIsUnlimited(t *testing.T) {
+	// A runtime that did not configure a timeout keeps the previous behaviour.
+	vm := New()
+	if _, err := vm.RunString(`/^(?=a)(a+)+$/.test("a".repeat(20) + "!")`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegexpMatchTimeoutAffectsExistingLiteral(t *testing.T) {
+	// A regexp literal is compiled into a Program that is not bound to a
+	// runtime, so the timeout is applied when the literal is instantiated. The
+	// same compiled program must therefore behave differently in two runtimes.
+	prg := MustCompile("test.js", `/^(?=a)(a+)+$/.test("a".repeat(26) + "!")`, false)
+
+	limited := New()
+	limited.SetRegexpMatchTimeout(50 * time.Millisecond)
+	start := time.Now()
+	_, err := limited.RunProgram(prg)
+	if err == nil {
+		t.Fatal("expected a timeout error")
+	}
+	ex, ok := err.(*Exception)
+	if !ok {
+		t.Fatalf("unexpected error type: %T", err)
+	}
+	if msg := ex.Error(); !strings.HasPrefix(msg, "RangeError: ") {
+		t.Fatalf("unexpected error: %s", msg)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("match was not bounded: %v", elapsed)
+	}
 }
 
 func TestRegexp2MatchError(t *testing.T) {
