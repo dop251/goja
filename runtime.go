@@ -1340,12 +1340,19 @@ func toIntClamp(i int64) int {
 }
 
 func (r *Runtime) toIndex(v Value) int {
+	num := r.toIndex64(v)
+	if bits.UintSize == 32 && num >= math.MaxInt32 {
+		panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
+	}
+	return int(num)
+}
+
+// toIndex64 is the same as toIndex, but returns int64 so that the full
+// ECMAScript index range (up to 2^53-1) can be represented on 32-bit platforms.
+func (r *Runtime) toIndex64(v Value) int64 {
 	num := v.ToInteger()
 	if num >= 0 && num < maxInt {
-		if bits.UintSize == 32 && num >= math.MaxInt32 {
-			panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
-		}
-		return int(num)
+		return num
 	}
 	panic(r.newErrorf(r.getRangeError(), "Invalid index %s", v.String()))
 }
