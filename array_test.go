@@ -203,3 +203,29 @@ func TestArrayNonWritableLengthSetDoesNotConvert(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestTemplatedArrayFrozenPrototypeLengthSetDoesNotConvert(t *testing.T) {
+	const SCRIPT = `
+	var proto = Array.prototype;
+	Object.freeze(proto);
+	assert.sameValue(Object.isFrozen(proto), true, "frozen");
+
+	var calls = 0;
+	var v = { valueOf: function() { calls++; return 0; } };
+
+	assert.throws(TypeError, function() {
+		"use strict";
+		proto.length = "s";
+	}, "strict invalid length");
+	assert.sameValue(calls, 0, "valueOf calls (strict invalid)");
+
+	assert.throws(TypeError, function() {
+		"use strict";
+		proto.length = v;
+	}, "strict object");
+	assert.sameValue(calls, 0, "valueOf calls (strict object)");
+
+	assert.sameValue(proto.length, 0, "length kept");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
