@@ -307,6 +307,25 @@ func TestDateParse(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestDateParseOutOfRange(t *testing.T) {
+	const SCRIPT = `
+	// A day or month of 0 (or a day above 31) must not be read as a second year.
+	[
+		"2021-05-00",
+		"2021-00-05",
+		"2021-00",
+		"2021/05/00",
+		"05/00/2021",
+		"Thu, 00 Jan 1970 00:00:00 GMT",
+		"Thu, 32 Jan 1970 00:00:00 GMT",
+		"2021 2022",
+	].forEach(function(str) {
+		assert.sameValue(Date.parse(str), NaN, str);
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestDateSetMillisecondsBeforeEpoch(t *testing.T) {
 	const SCRIPT = `
 	assert.sameValue(new Date(-4).setUTCMilliseconds(2), -998, "setUTCMilliseconds() before the epoch");
