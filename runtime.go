@@ -3492,3 +3492,32 @@ func (r *Runtime) checkFunctionRealm(obj *Object) {
 		}
 	}
 }
+
+// A helper to avoid boxing of asciiString and unicodeString in their baseObject method.
+func (r *Runtime) baseObject(v Value) *Object {
+	if o, ok := v.(*Object); ok {
+		return o
+	}
+	return r.baseObjectNonObject(v)
+}
+
+func (r *Runtime) baseObjectNonObject(v Value) *Object {
+	s, ok := v.(String)
+	if !ok {
+		return v.baseObject(r)
+	}
+	if cs, ok := s.(*concatString); ok {
+		if left, right := cs.load(); right == nil {
+			s = left
+		}
+	}
+	ss := r.getStringSingleton()
+	l := s.Length()
+	if ss.value == nil || ss.length != l {
+		ss.setLength(l)
+	}
+	// s is still a String interface, so assigning it to ss.value reuses the existing
+	// interface box instead of boxing a new one.
+	ss.value = s
+	return ss.val
+}

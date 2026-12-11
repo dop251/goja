@@ -152,13 +152,15 @@ func stringValueFromRaw(raw unistring.String) String {
 
 func (s *stringObject) init() {
 	s.baseObject.init()
-	s.setLength()
+	if s.value != nil {
+		s.setLength(s.value.Length())
+	} else {
+		s.setLength(0)
+	}
 }
 
-func (s *stringObject) setLength() {
-	if s.value != nil {
-		s.length = s.value.Length()
-	}
+func (s *stringObject) setLength(length int) {
+	s.length = length
 	s.lengthProp.value = intToValue(int64(s.length))
 	s._put("length", &s.lengthProp)
 }

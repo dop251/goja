@@ -508,7 +508,7 @@ func (s unicodeString) StrictEquals(other Value) bool {
 func (s unicodeString) baseObject(r *Runtime) *Object {
 	ss := r.getStringSingleton()
 	ss.value = s
-	ss.setLength()
+	ss.setLength(s.Length())
 	return ss.val
 }
 
