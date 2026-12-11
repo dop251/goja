@@ -558,3 +558,27 @@ func TestArrayCircularReferenceComparison(t *testing.T) {
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
+
+func TestArrayWithReadsLengthBeforeIndex(t *testing.T) {
+	const SCRIPT = `
+	var log = [];
+	var p = new Proxy([1, 2, 3], {
+		get: function(t, k, r) { if (typeof k === "string") log.push("get " + k); return Reflect.get(t, k, r); }
+	});
+	var index = {
+		valueOf: function() { log.push("valueOf"); return this.v; },
+		toString: function() { log.push("toString"); return String(this.v); }
+	};
+	index.v = 1;
+	var res = [Array.prototype.with.call(p, index, 9).join(), log.join()];
+	log.length = 0;
+	index.v = 5;
+	try {
+		Array.prototype.with.call(p, index, 9);
+	} catch (e) {
+		res.push(e.name, log.join());
+	}
+	res.join(";");
+	`
+	testScript(SCRIPT, asciiString("1,9,3;get length,valueOf,get 0,get 2;RangeError;get length,valueOf"), t)
+}

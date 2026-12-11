@@ -1261,9 +1261,9 @@ func (r *Runtime) arrayproto_flatMap(call FunctionCall) Value {
 
 func (r *Runtime) arrayproto_with(call FunctionCall) Value {
 	o := call.This.ToObject(r)
+	length := toLength(o.self.getStr("length", nil))
 	relativeIndex := call.Argument(0).ToInteger()
 	value := call.Argument(1)
-	length := toLength(o.self.getStr("length", nil))
 
 	actualIndex := int64(0)
 	if relativeIndex >= 0 {
@@ -1272,7 +1272,7 @@ func (r *Runtime) arrayproto_with(call FunctionCall) Value {
 		actualIndex = length + relativeIndex
 	}
 	if actualIndex >= length || actualIndex < 0 {
-		panic(r.newErrorf(r.getRangeError(), "Invalid index %s", call.Argument(0).String()))
+		panic(r.newErrorf(r.getRangeError(), "Invalid index %d", relativeIndex))
 	}
 
 	if src := r.checkStdArrayObj(o); src != nil {
