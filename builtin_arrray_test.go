@@ -558,3 +558,35 @@ func TestArrayCircularReferenceComparison(t *testing.T) {
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
+
+func TestArrayMethodsSkipHolesOfProxy(t *testing.T) {
+	const SCRIPT = `
+	var log = [];
+	var p = new Proxy([1, , 3], {
+		has: function(t, k) { log.push("has " + String(k)); return k in t; },
+		get: function(t, k) { if (typeof k === "string") log.push("get " + k); return t[k]; }
+	});
+	var res = [
+		Array.prototype.every.call(p, function(x) { return x; }),
+		Array.prototype.some.call(p, function(x) { return x === undefined; }),
+		Array.prototype.filter.call(p, function() { return true; }).length,
+		1 in Array.prototype.map.call(p, function(x) { return x; }),
+		Array.prototype.reduce.call(p, function(a, x) { return a + x; }),
+		Array.prototype.reduceRight.call(p, function(a, x) { return a + x; }),
+		1 in Array.prototype.slice.call(p),
+		1 in [].concat(Object.assign(p, {})),
+	];
+	var n = 0;
+	Array.prototype.forEach.call(p, function() { n++; });
+	res.push(n);
+	// The proxy is only on the prototype chain.
+	var a = [1, , 3];
+	Object.setPrototypeOf(a, new Proxy([], { get: function(t, k, r) { return Reflect.get(t, k, r); } }));
+	res.push(a.every(function(x) { return x; }));
+	log.length = 0;
+	Array.prototype.at.call(p, 1);
+	res.push(log.join());
+	res.join();
+	`
+	testScript(SCRIPT, asciiString("true,false,2,false,4,4,false,false,2,true,get length,get 1"), t)
+}
