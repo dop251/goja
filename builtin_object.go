@@ -653,7 +653,7 @@ func (r *Runtime) groupBy(items, callback Value, propertyKeys bool) (keys []Valu
 	iter := r.getIterator(items, nil)
 	var k int64
 	iter.iterate(func(value Value) {
-		key := fn(FunctionCall{This: _undefined, Arguments: []Value{value, intToValue(k)}})
+		key := nilSafe(fn(FunctionCall{This: _undefined, Arguments: []Value{value, intToValue(k)}}))
 		if propertyKeys {
 			key = toPropertyKey(key)
 			if _, ok := key.(*Symbol); !ok {

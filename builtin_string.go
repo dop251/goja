@@ -169,7 +169,7 @@ func (r *Runtime) string_raw(call FunctionCall) Value {
 			return stringElements.String()
 		}
 		if nextIndex < numberOfSubstitutions {
-			stringElements.WriteString(nilSafe(call.Arguments[nextIndex+1]).toString())
+			stringElements.WriteString(call.Arguments[nextIndex+1].toString())
 		}
 		nextIndex++
 	}

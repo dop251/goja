@@ -960,7 +960,7 @@ func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 }
 
 func (r *Runtime) builtin_new(construct *Object, args []Value) *Object {
-	return r.toConstructor(construct)(args, construct)
+	return r.toConstructor(construct)(nilSafeArgs(args), construct)
 }
 
 func (r *Runtime) builtin_thrower(call FunctionCall) Value {
@@ -1344,6 +1344,29 @@ func safeMul(left, right int) int {
 	panic(rangeError("Integer overflow"))
 }
 
+// safeMul32 is like safeMul, but only checks for overflow on 32-bit platforms.
+// The operands used by the TypedArray and DataView code are bounded by the
+// ECMAScript index range, which fits into an int on 64-bit platforms, so the
+// check is a no-op there.
+func safeMul32(left, right int) int {
+	if bits.UintSize == 32 {
+		return safeMul(left, right)
+	}
+	return left * right
+}
+
+// safeAdd32 is like safeMul32, but for addition. See safeMul32.
+func safeAdd32(left, right int) int {
+	if bits.UintSize == 32 {
+		res := left + right
+		if (right > 0 && res < left) || (right < 0 && res > left) {
+			panic(rangeError("Integer overflow"))
+		}
+		return res
+	}
+	return left + right
+}
+
 func toStringLen(n int) int {
 	if n < 0 {
 		panic(rangeError("Invalid string length"))
@@ -1364,12 +1387,19 @@ func toIntClamp(i int64) int {
 }
 
 func (r *Runtime) toIndex(v Value) int {
+	num := r.toIndex64(v)
+	if bits.UintSize == 32 && num >= math.MaxInt32 {
+		panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
+	}
+	return int(num)
+}
+
+// toIndex64 is the same as toIndex, but returns int64 so that the full
+// ECMAScript index range (up to 2^53-1) can be represented on 32-bit platforms.
+func (r *Runtime) toIndex64(v Value) int64 {
 	num := v.ToInteger()
 	if num >= 0 && num < maxInt {
-		if bits.UintSize == 32 && num >= math.MaxInt32 {
-			panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
-		}
-		return int(num)
+		return num
 	}
 	panic(r.newErrorf(r.getRangeError(), "Invalid index %s", v.String()))
 }
@@ -2592,7 +2622,7 @@ func AssertFunction(v Value) (Callable, bool) {
 				err = obj.runtime.runWrapped(func() {
 					ret = f(FunctionCall{
 						This:      nilSafe(this),
-						Arguments: args,
+						Arguments: nilSafeArgs(args),
 					})
 				})
 				return
@@ -2612,7 +2642,7 @@ func AssertConstructor(v Value) (Constructor, bool) {
 		if ctor := obj.self.assertConstructor(); ctor != nil {
 			return func(newTarget *Object, args ...Value) (ret *Object, err error) {
 				err = obj.runtime.runWrapped(func() {
-					ret = ctor(args, newTarget)
+					ret = ctor(nilSafeArgs(args), newTarget)
 				})
 				return
 			}, true
@@ -3147,6 +3177,18 @@ func nilSafe(v Value) Value {
 	return _undefined
 }
 
+// nilSafeArgs replaces nil values in args with undefined in place. These are
+// always argument slices, where nil has no meaning and is equivalent to
+// undefined.
+func nilSafeArgs(args []Value) []Value {
+	for i, arg := range args {
+		if arg == nil {
+			args[i] = _undefined
+		}
+	}
+	return args
+}
+
 func isArray(object *Object) bool {
 	self := object.self
 	if proxy, ok := self.(*proxyObject); ok {
@@ -3241,12 +3283,12 @@ func (r *Runtime) trackPromiseRejection(p *Promise, operation PromiseRejectionOp
 }
 
 func (r *Runtime) callJobCallback(job *jobCallback, this Value, args ...Value) Value {
-	return job.callback(FunctionCall{This: nilSafe(this), Arguments: args})
+	return job.callback(FunctionCall{This: nilSafe(this), Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) invoke(v Value, p unistring.String, args ...Value) Value {
 	o := v.ToObject(r)
-	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: args})
+	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) iterableToList(iterable Value, method func(FunctionCall) Value) []Value {
@@ -3529,4 +3571,33 @@ func (r *Runtime) checkFunctionRealm(obj *Object) {
 			return
 		}
 	}
+}
+
+// A helper to avoid boxing of asciiString and unicodeString in their baseObject method.
+func (r *Runtime) baseObject(v Value) *Object {
+	if o, ok := v.(*Object); ok {
+		return o
+	}
+	return r.baseObjectNonObject(v)
+}
+
+func (r *Runtime) baseObjectNonObject(v Value) *Object {
+	s, ok := v.(String)
+	if !ok {
+		return v.baseObject(r)
+	}
+	if cs, ok := s.(*concatString); ok {
+		if left, right := cs.load(); right == nil {
+			s = left
+		}
+	}
+	ss := r.getStringSingleton()
+	l := s.Length()
+	if ss.value == nil || ss.length != l {
+		ss.setLength(l)
+	}
+	// s is still a String interface, so assigning it to ss.value reuses the existing
+	// interface box instead of boxing a new one.
+	ss.value = s
+	return ss.val
 }

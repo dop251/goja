@@ -472,6 +472,11 @@ func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
 
 func (a *templatedArrayObject) setOwnStr(name unistring.String, value Value, throw bool) bool {
 	if name == "length" {
+		if !a.lenWritable {
+			// OrdinarySetWithOwnDescriptor: a non-writable data property fails before any conversion.
+			a.val.runtime.typeErrorResult(throw, "length is not writable")
+			return false
+		}
 		return a.setLength(a.val.runtime.toLengthUint32(value), throw)
 	}
 	if !a.templatedObject.setOwnStr(name, value, throw) {

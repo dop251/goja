@@ -2999,6 +2999,27 @@ func TestDestructSymbol(t *testing.T) {
 	testScriptWithTestLibX(SCRIPT, _undefined, t)
 }
 
+func TestDestructObjectRestNestedPattern(t *testing.T) {
+	const SCRIPT = `
+	var a, b, c, r, src;
+
+	src = {x: 1, y: 2};
+	r = ({...{x: a}} = src);
+	assert.sameValue(a, 1, "nested object pattern");
+	assert.sameValue(r, src, "result");
+
+	src = {[Symbol.iterator]: function*() { yield 7; }};
+	r = ({...[b]} = src);
+	assert.sameValue(b, 7, "nested array pattern");
+	assert.sameValue(r, src, "result");
+
+	for ({...{x: c}} of [{x: 3}]) {
+		assert.sameValue(c, 3, "for-of");
+	}
+	`
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
 func TestAccessorFuncName(t *testing.T) {
 	const SCRIPT = `
 	const namedSym = Symbol('test262');
@@ -4126,6 +4147,34 @@ func TestObjectFromEmptyArray(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestToInt32LargeFloat(t *testing.T) {
+	vm := New()
+	v, err := vm.RunString(`
+		(Math.pow(2, 63) | 0) + "," +
+		(Math.pow(2, 63) >>> 0) + "," +
+		(1e20 | 0) + "," +
+		(-1e20 | 0) + "," +
+		((Math.pow(2, 63) + Math.pow(2, 31)) | 0) + "," +
+		((Math.pow(2, 32) + 1) | 0) + "," +
+		(-1.9 | 0) + "," +
+		String.fromCharCode(Math.pow(2, 63)).charCodeAt(0)
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "0,0,1661992960,-1661992960,-2147483648,1,-1,0"
+	if got := v.String(); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestPromiseReactionNilThis(t *testing.T) {
+	const SCRIPT = `
+	void Promise.resolve().finally(Array.prototype.findLast);
+	`
+	testScript(SCRIPT, _undefined, t)
+}
+
 /*
 func TestArrayConcatSparse(t *testing.T) {
 function foo(a,b,c)
@@ -4254,34 +4303,6 @@ func BenchmarkAsciiStringMapGet(b *testing.B) {
 	}
 }
 
-func TestToInt32LargeFloat(t *testing.T) {
-	vm := New()
-	v, err := vm.RunString(`
-		(Math.pow(2, 63) | 0) + "," +
-		(Math.pow(2, 63) >>> 0) + "," +
-		(1e20 | 0) + "," +
-		(-1e20 | 0) + "," +
-		((Math.pow(2, 63) + Math.pow(2, 31)) | 0) + "," +
-		((Math.pow(2, 32) + 1) | 0) + "," +
-		(-1.9 | 0) + "," +
-		String.fromCharCode(Math.pow(2, 63)).charCodeAt(0)
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = "0,0,1661992960,-1661992960,-2147483648,1,-1,0"
-	if got := v.String(); got != want {
-		t.Fatalf("got %s, want %s", got, want)
-	}
-}
-
-func TestPromiseReactionNilThis(t *testing.T) {
-	const SCRIPT = `
-	void Promise.resolve().finally(Array.prototype.findLast);
-	`
-	testScript(SCRIPT, _undefined, t)
-}
-
 func BenchmarkToInt32Float(b *testing.B) {
 	b.Run("fast", func(b *testing.B) {
 		f := float64(1)
@@ -4398,6 +4419,239 @@ func BenchmarkGoIteratorForOf(b *testing.B) {
 		_, err := vm.RunProgram(prg)
 		if err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestNilFunctionCallArguments(t *testing.T) {
+	vm := New()
+
+	mustFn := func(expr string) Callable {
+		t.Helper()
+		v, err := vm.RunString(expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		fn, ok := AssertFunction(v)
+		if !ok {
+			t.Fatalf("%s is not callable", expr)
+		}
+		return fn
+	}
+
+	mustCtor := func(expr string) Constructor {
+		t.Helper()
+		v, err := vm.RunString(expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		ctor, ok := AssertConstructor(v)
+		if !ok {
+			t.Fatalf("%s is not a constructor", expr)
+		}
+		return ctor
+	}
+
+	t.Run("Boolean", func(t *testing.T) {
+		res, err := mustFn("Boolean")(Undefined(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.SameAs(valueFalse) {
+			t.Fatalf("Boolean(nil) = %v, want false", res)
+		}
+		obj, err := mustCtor("Boolean")(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if obj.Export() != false {
+			t.Fatalf("new Boolean(nil) = %v, want false", obj.Export())
+		}
+	})
+
+	t.Run("Number", func(t *testing.T) {
+		res, err := mustFn("Number")(Undefined(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !math.IsNaN(res.ToFloat()) {
+			t.Fatalf("Number(nil) = %v, want NaN", res)
+		}
+		obj, err := mustCtor("Number")(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !math.IsNaN(obj.ToFloat()) {
+			t.Fatalf("new Number(nil) = %v, want NaN", obj)
+		}
+	})
+
+	t.Run("eval", func(t *testing.T) {
+		res, err := mustFn("eval")(Undefined(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsUndefined(res) {
+			t.Fatalf("eval(nil) = %#v, want undefined", res)
+		}
+	})
+
+	t.Run("String.fromCharCode", func(t *testing.T) {
+		fn := mustFn("String.fromCharCode")
+		res, err := fn(Undefined(), nil, intToValue(65))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.String() != "\x00A" {
+			t.Fatalf("String.fromCharCode(nil, 65) = %q, want %q", res.String(), "\x00A")
+		}
+		// Non-ASCII followed by nil exercises the UTF-16 loop.
+		resUni, err := fn(Undefined(), intToValue(0x03B1), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resUni.String() != "\u03b1\x00" {
+			t.Fatalf("String.fromCharCode(0x03B1, nil) = %q, want %q", resUni.String(), "\u03b1\x00")
+		}
+	})
+
+	t.Run("String.fromCodePoint", func(t *testing.T) {
+		_, err := mustFn("String.fromCodePoint")(Undefined(), nil)
+		if err == nil {
+			t.Fatal("String.fromCodePoint(nil) expected RangeError, got nil")
+		}
+	})
+
+	t.Run("String.prototype.concat", func(t *testing.T) {
+		res, err := mustFn("String.prototype.concat")(vm.ToValue("a"), nil, vm.ToValue("b"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.String() != "aundefinedb" {
+			t.Fatalf("concat = %q, want %q", res.String(), "aundefinedb")
+		}
+	})
+
+	t.Run("Object.assign", func(t *testing.T) {
+		target, err := vm.RunString(`({ a: 1 })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := vm.RunString(`({ b: 2 })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := mustFn("Object.assign")(Undefined(), target, nil, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj := res.ToObject(vm)
+		if obj.Get("a").ToInteger() != 1 || obj.Get("b").ToInteger() != 2 {
+			t.Fatalf("Object.assign result unexpected: a=%v b=%v", obj.Get("a"), obj.Get("b"))
+		}
+	})
+
+	t.Run("Iterator.concat", func(t *testing.T) {
+		_, err := mustFn("Iterator.concat")(Undefined(), nil)
+		if err == nil {
+			t.Fatal("Iterator.concat(nil) expected TypeError, got nil")
+		}
+	})
+
+	t.Run("Iterator.prototype.reduce", func(t *testing.T) {
+		reduceFn := mustFn("Iterator.prototype.reduce")
+		iter, err := vm.RunString(`[].values()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb, err := vm.RunString(`(acc, v) => acc`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := reduceFn(iter, cb, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsUndefined(res) {
+			t.Fatalf("Iterator.prototype.reduce(cb, nil) = %#v, want undefined", res)
+		}
+	})
+
+	t.Run("wrapReflectFunc", func(t *testing.T) {
+		vm.Set("goValFn", func(v Value) bool {
+			return IsUndefined(v)
+		})
+		vm.Set("goTypedFn", func(s string, n int) string {
+			return s
+		})
+
+		res1, err := mustFn("goValFn")(Undefined(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res1.SameAs(valueTrue) {
+			t.Fatalf("goValFn(nil) = %v, want true", res1)
+		}
+
+		res2, err := mustFn("goTypedFn")(Undefined(), nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res2.String() != "" {
+			t.Fatalf("goTypedFn(nil, nil) = %q, want empty string", res2.String())
+		}
+
+		// Also verify Go reflect function used directly as a JS callback on sparse arrays.
+		res3, err := vm.RunString(`[,].findIndex(goValFn) === 0 && Array.from({ length: 1 }, goValFn)[0] === true`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res3.SameAs(valueTrue) {
+			t.Fatalf("goValFn as sparse callback = %v, want true", res3)
+		}
+	})
+}
+
+func TestFunctionCallArgumentsNeverNil(t *testing.T) {
+	vm := New()
+	var badArg string
+	vm.Set("check", func(call FunctionCall) Value {
+		for i, arg := range call.Arguments {
+			if arg == nil {
+				badArg = fmt.Sprintf("argument %d is nil", i)
+				break
+			}
+		}
+		return Undefined()
+	})
+	vm.Set("CheckCtor", func(call ConstructorCall) *Object {
+		for i, arg := range call.Arguments {
+			if arg == nil {
+				badArg = fmt.Sprintf("constructor argument %d is nil", i)
+				break
+			}
+		}
+		return call.This
+	})
+
+	for _, script := range []string{
+		`check(...[,])`,
+		`check.apply(null, [,])`,
+		`Function.prototype.call.call(check, null, ...[,])`,
+		`(new Proxy(check, {}))(...[,])`,
+		`check.bind(null, [,][0])()`,
+		`Array.from({ length: 1 }, check)`,
+		`Array.from([,], check)`,
+		`Uint8Array.from({ length: 1 }, check)`,
+		`new CheckCtor(...[,])`,
+		`Reflect.construct(CheckCtor, [,])`,
+	} {
+		badArg = ""
+		if _, err := vm.RunString(script); err != nil {
+			t.Fatalf("%s: %v", script, err)
+		}
+		if badArg != "" {
+			t.Fatalf("%s: %s", script, badArg)
 		}
 	}
 }
