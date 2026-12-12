@@ -261,9 +261,10 @@ func (o *primitiveValueObject) exportType() reflect.Type {
 
 // FunctionCall represents a call to a JavaScript function.
 //
-// This must never be nil; use _undefined (or Undefined()) when there is no
-// receiver. Arguments may contain nil values, which are treated as undefined
-// (e.g. by FunctionCall.Argument).
+// This is never nil: when there is no receiver it is set to undefined.
+// Arguments never contain nil values; values obtained from property reads or
+// supplied by the caller are normalised to undefined. The same applies to
+// ConstructorCall.
 type FunctionCall struct {
 	This      Value
 	Arguments []Value
@@ -277,14 +278,14 @@ type ConstructorCall struct {
 
 func (f FunctionCall) Argument(idx int) Value {
 	if idx < len(f.Arguments) {
-		return nilSafe(f.Arguments[idx])
+		return f.Arguments[idx]
 	}
 	return _undefined
 }
 
 func (f ConstructorCall) Argument(idx int) Value {
 	if idx < len(f.Arguments) {
-		return nilSafe(f.Arguments[idx])
+		return f.Arguments[idx]
 	}
 	return _undefined
 }

@@ -40,10 +40,10 @@ func (ctx *typedArraySortCtx) Less(i, j int) bool {
 	if ctx.compare != nil {
 		x := ctx.ta.typedArray.get(offset + i)
 		y := ctx.ta.typedArray.get(offset + j)
-		res := ctx.compare(FunctionCall{
+		res := nilSafe(ctx.compare(FunctionCall{
 			This:      _undefined,
 			Arguments: []Value{x, y},
-		}).ToNumber()
+		})).ToNumber()
 		ctx.needValidate = true
 		if i, ok := res.(valueInt); ok {
 			return i < 0
@@ -216,7 +216,7 @@ func (r *Runtime) newDataView(args []Value, newTarget *Object) *Object {
 	}
 	var byteOffset, byteLen int
 	if len(args) > 1 {
-		offsetArg := nilSafe(args[1])
+		offsetArg := args[1]
 		byteOffset = r.toIndex(offsetArg)
 		buffer.ensureNotDetached(true)
 		if byteOffset > len(buffer.data) {
@@ -564,7 +564,7 @@ func (r *Runtime) typedArrayProto_every(call FunctionCall) Value {
 				fc.Arguments[0] = _undefined
 			}
 			fc.Arguments[1] = intToValue(int64(k))
-			if !callbackFn(fc).ToBoolean() {
+			if !nilSafe(callbackFn(fc)).ToBoolean() {
 				return valueFalse
 			}
 		}
@@ -633,7 +633,7 @@ func (r *Runtime) typedArrayProto_filter(call FunctionCall) Value {
 				}
 			}
 			fc.Arguments[1] = intToValue(int64(k))
-			if callbackFn(fc).ToBoolean() {
+			if nilSafe(callbackFn(fc)).ToBoolean() {
 				if !valid {
 					missing = append(missing, captured)
 				}
@@ -680,10 +680,12 @@ func (r *Runtime) typedArrayProto_find(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
-			if predicate(fc).ToBoolean() {
+			if nilSafe(predicate(fc)).ToBoolean() {
 				return val
 			}
 		}
@@ -707,7 +709,7 @@ func (r *Runtime) typedArrayProto_findIndex(call FunctionCall) Value {
 				fc.Arguments[0] = _undefined
 			}
 			fc.Arguments[1] = intToValue(int64(k))
-			if predicate(fc).ToBoolean() {
+			if nilSafe(predicate(fc)).ToBoolean() {
 				return fc.Arguments[1]
 			}
 		}
@@ -728,10 +730,12 @@ func (r *Runtime) typedArrayProto_findLast(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
-			if predicate(fc).ToBoolean() {
+			if nilSafe(predicate(fc)).ToBoolean() {
 				return val
 			}
 		}
@@ -755,7 +759,7 @@ func (r *Runtime) typedArrayProto_findLastIndex(call FunctionCall) Value {
 				fc.Arguments[0] = _undefined
 			}
 			fc.Arguments[1] = intToValue(int64(k))
-			if predicate(fc).ToBoolean() {
+			if nilSafe(predicate(fc)).ToBoolean() {
 				return fc.Arguments[1]
 			}
 		}
@@ -776,6 +780,8 @@ func (r *Runtime) typedArrayProto_forEach(call FunctionCall) Value {
 			var val Value
 			if ta.isValidIntegerIndex(k) {
 				val = ta.typedArray.get(ta.offset + k)
+			} else {
+				val = _undefined
 			}
 			fc.Arguments[0] = val
 			fc.Arguments[1] = intToValue(int64(k))
@@ -963,7 +969,7 @@ func (r *Runtime) typedArrayProto_map(call FunctionCall) Value {
 				fc.Arguments[0] = _undefined
 			}
 			fc.Arguments[1] = intToValue(int64(i))
-			dst._putIdx(i, callbackFn(fc))
+			dst._putIdx(i, nilSafe(callbackFn(fc)))
 		}
 		return dst.val
 	}
@@ -998,7 +1004,7 @@ func (r *Runtime) typedArrayProto_reduce(call FunctionCall) Value {
 			}
 			idx := valueInt(k)
 			fc.Arguments[2] = idx
-			fc.Arguments[0] = callbackFn(fc)
+			fc.Arguments[0] = nilSafe(callbackFn(fc))
 		}
 		return fc.Arguments[0]
 	}
@@ -1033,7 +1039,7 @@ func (r *Runtime) typedArrayProto_reduceRight(call FunctionCall) Value {
 			}
 			idx := valueInt(k)
 			fc.Arguments[2] = idx
-			fc.Arguments[0] = callbackFn(fc)
+			fc.Arguments[0] = nilSafe(callbackFn(fc))
 		}
 		return fc.Arguments[0]
 	}
@@ -1202,7 +1208,7 @@ func (r *Runtime) typedArrayProto_some(call FunctionCall) Value {
 				fc.Arguments[0] = _undefined
 			}
 			fc.Arguments[1] = intToValue(int64(k))
-			if callbackFn(fc).ToBoolean() {
+			if nilSafe(callbackFn(fc)).ToBoolean() {
 				return valueTrue
 			}
 		}
@@ -1401,7 +1407,7 @@ func (r *Runtime) typedArray_from(call FunctionCall) Value {
 			}
 			for idx, val := range values {
 				fc.Arguments[0], fc.Arguments[1] = val, intToValue(int64(idx))
-				val = mapFc(fc)
+				val = nilSafe(mapFc(fc))
 				ta._putIdx(idx, val)
 			}
 		}
@@ -1421,8 +1427,8 @@ func (r *Runtime) typedArray_from(call FunctionCall) Value {
 		}
 		for i := 0; i < length; i++ {
 			idx := valueInt(i)
-			fc.Arguments[0], fc.Arguments[1] = source.self.getIdx(idx, nil), idx
-			ta._putIdx(i, mapFc(fc))
+			fc.Arguments[0], fc.Arguments[1] = nilSafe(source.self.getIdx(idx, nil)), idx
+			ta._putIdx(i, nilSafe(mapFc(fc)))
 		}
 	}
 	return ta.val
@@ -1450,7 +1456,7 @@ func (r *Runtime) typedArraySpeciesCreate(ta *typedArrayObject, args []Value) *t
 }
 
 func (r *Runtime) typedArrayCreate(ctor *Object, args ...Value) *typedArrayObject {
-	o := r.toConstructor(ctor)(args, ctor)
+	o := r.toConstructor(ctor)(nilSafeArgs(args), ctor)
 	if ta, ok := o.self.(*typedArrayObject); ok {
 		ta.viewedArrayBuf.ensureNotDetached(true)
 		if len(args) == 1 {
@@ -1488,7 +1494,7 @@ func (r *Runtime) typedArrayFrom(ctor, items *Object, mapFn, thisValue Value, ta
 			}
 			for idx, val := range values {
 				fc.Arguments[0], fc.Arguments[1] = val, intToValue(int64(idx))
-				val = mapFc(fc)
+				val = nilSafe(mapFc(fc))
 				ta._putIdx(idx, val)
 			}
 		}
@@ -1507,8 +1513,8 @@ func (r *Runtime) typedArrayFrom(ctor, items *Object, mapFn, thisValue Value, ta
 		}
 		for i := 0; i < length; i++ {
 			idx := valueInt(i)
-			fc.Arguments[0], fc.Arguments[1] = items.self.getIdx(idx, nil), idx
-			ta._putIdx(i, mapFc(fc))
+			fc.Arguments[0], fc.Arguments[1] = nilSafe(items.self.getIdx(idx, nil)), idx
+			ta._putIdx(i, nilSafe(mapFc(fc)))
 		}
 	}
 	return ta.val

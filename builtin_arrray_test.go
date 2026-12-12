@@ -434,11 +434,283 @@ func TestArrayFindIndexWithHoles(t *testing.T) {
 	testScript(SCRIPT, intToValue(0), t)
 }
 
+func TestArrayFindMethodsWithHoles(t *testing.T) {
+	const SCRIPT = `
+	assert.sameValue([,].find(String), undefined, "find(String)");
+	assert.sameValue([,].find(() => true), undefined, "find(() => true)");
+	assert.sameValue([,].find(Boolean), undefined, "find(Boolean)");
+	assert.sameValue([,].find(Number), undefined, "find(Number)");
+	assert.sameValue([,].find(eval), undefined, "find(eval)");
+	assert.sameValue([,].find(String.fromCharCode), undefined, "find(String.fromCharCode)");
+
+	assert.sameValue([,].findIndex(String), 0, "findIndex(String)");
+	assert.sameValue([,].findIndex(Boolean), -1, "findIndex(Boolean)");
+	assert.sameValue([,].findIndex(Number), -1, "findIndex(Number)");
+	assert.sameValue([,].findIndex(eval), -1, "findIndex(eval)");
+	assert.sameValue([,].findIndex(String.fromCharCode), 0, "findIndex(String.fromCharCode)");
+
+	assert.sameValue([,].findLast(String), undefined, "findLast(String)");
+	assert.sameValue([,].findLast(() => true), undefined, "findLast(() => true)");
+	assert.sameValue([,].findLast(Boolean), undefined, "findLast(Boolean)");
+	assert.sameValue([,].findLast(Number), undefined, "findLast(Number)");
+	assert.sameValue([,].findLast(eval), undefined, "findLast(eval)");
+	assert.sameValue([,].findLast(String.fromCharCode), undefined, "findLast(String.fromCharCode)");
+
+	assert.sameValue([,].findLastIndex(String), 0, "findLastIndex(String)");
+	assert.sameValue([,].findLastIndex(Boolean), -1, "findLastIndex(Boolean)");
+	assert.sameValue([,].findLastIndex(Number), -1, "findLastIndex(Number)");
+	assert.sameValue([,].findLastIndex(eval), -1, "findLastIndex(eval)");
+	assert.sameValue([,].findLastIndex(String.fromCharCode), 0, "findLastIndex(String.fromCharCode)");
+
+	// Returned value on holes must be undefined (not raw nil) when consumed by native callers.
+	assert.sameValue([1].findIndex(Array.prototype.find.bind([,], () => true)), -1, "find return nil-safe");
+	assert.sameValue([1].findIndex(Array.prototype.findLast.bind([,], () => true)), -1, "findLast return nil-safe");
+	assert.sameValue([1].findIndex(Array.prototype.pop.bind([,])), -1, "pop return nil-safe");
+	assert.sameValue([1].findIndex(Array.prototype.shift.bind([,])), -1, "shift return nil-safe");
+	assert.sameValue([1].findIndex(Array.prototype.at.bind(new Proxy({length: 1}, {has: () => true}), 0)), -1, "at proxy return nil-safe");
+
+	// Sparse array inheriting an indexed property from Object.prototype.
+	Object.prototype[0] = "proto";
+	try {
+		assert.sameValue([,].find(Boolean), "proto", "find with proto");
+		assert.sameValue([,].findIndex(x => x === "proto"), 0, "findIndex with proto");
+		assert.sameValue([,].findLast(Boolean), "proto", "findLast with proto");
+		assert.sameValue([,].findLastIndex(x => x === "proto"), 0, "findLastIndex with proto");
+	} finally {
+		delete Object.prototype[0];
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArraySparseNativeReturnUndefined(t *testing.T) {
+	vm := New()
+	_, err := vm.RunString(`
+	var alwaysTrue = () => true;
+	var findFn = Array.prototype.find;
+	var findLastFn = Array.prototype.findLast;
+	var popFn = Array.prototype.pop;
+	var shiftFn = Array.prototype.shift;
+	var atFn = Array.prototype.at;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alwaysTrue := vm.Get("alwaysTrue")
+	for _, tc := range []struct {
+		name     string
+		receiver string
+		fn       string
+		args     []Value
+	}{
+		{"find", `[,]`, "findFn", []Value{alwaysTrue}},
+		{"findLast", `[,]`, "findLastFn", []Value{alwaysTrue}},
+		{"pop", `[,]`, "popFn", nil},
+		{"shift", `[,]`, "shiftFn", nil},
+		{"at proxy", `new Proxy({ length: 1 }, { has: () => true })`, "atFn", []Value{intToValue(0)}},
+	} {
+		recv, err := vm.RunString(tc.receiver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn, ok := AssertFunction(vm.Get(tc.fn))
+		if !ok {
+			t.Fatalf("%s is not callable", tc.name)
+		}
+		res, err := fn(recv, tc.args...)
+		if err != nil {
+			t.Fatalf("%s returned error: %v", tc.name, err)
+		}
+		if !IsUndefined(res) {
+			t.Fatalf("%s on hole returned %#v, want undefined", tc.name, res)
+		}
+	}
+}
+
 func TestArrayFromWithHoles(t *testing.T) {
 	const SCRIPT = `
 	assert(compareArray(Array.from({ length: 1 }, String), ["undefined"]));
+	assert(compareArray(Array.from({ length: 1 }, Boolean), [false]));
+	assert(Number.isNaN(Array.from({ length: 1 }, Number)[0]));
+	assert(compareArray(Array.from({ length: 1 }, String.fromCharCode), ["\u0000\u0000"]));
+	assert(compareArray(Array.from({ length: 1 }, String.prototype.concat.bind("a")), ["aundefined0"]));
+	assert.throws(RangeError, function() {
+		Array.from({ length: 1 }, String.fromCodePoint);
+	});
+
+	var fromEval = Array.from({ length: 1 }, eval);
+	assert.sameValue(fromEval.length, 1);
+	assert.sameValue(fromEval[0], undefined);
+	assert.sameValue(Object.prototype.hasOwnProperty.call(fromEval, "0"), true);
+
+	var fromOf = Array.from({ length: 1 }, Array.of);
+	assert.sameValue(fromOf.length, 1);
+	assert.sameValue(fromOf[0].length, 2);
+	assert.sameValue(fromOf[0][0], undefined);
+	assert.sameValue(fromOf[0][1], 0);
+	assert.sameValue(Object.prototype.hasOwnProperty.call(fromOf[0], "0"), true);
+
+	assert(compareArray(Array.from([,], x => typeof x), ["undefined"]));
+	assert(compareArray(Array.from([,], Boolean), [false]));
+
+	Object.prototype[0] = "proto";
+	try {
+		assert(compareArray(Array.from({ length: 1 }, String), ["proto"]));
+		assert(compareArray(Array.from([,], String), ["proto"]));
+	} finally {
+		delete Object.prototype[0];
+	}
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+
+	vm := New()
+	vm.Set("nilReturner", func(call FunctionCall) Value {
+		return nil
+	})
+	for _, script := range []string{
+		`var a = Array.from({ length: 1 }, nilReturner); a.length === 1 && Object.prototype.hasOwnProperty.call(a, "0") && a[0] === undefined`,
+		`var b = Array.from([1], nilReturner); b.length === 1 && Object.prototype.hasOwnProperty.call(b, "0") && b[0] === undefined`,
+	} {
+		v, err := vm.RunString(script)
+		if err != nil {
+			t.Fatalf("%s failed: %v", script, err)
+		}
+		if !v.SameAs(valueTrue) {
+			t.Fatalf("%s = %v, want true", script, v)
+		}
+	}
+}
+
+func TestArrayNilArgumentsPreserveDenseInvariant(t *testing.T) {
+	vm := New()
+
+	verifyDenseArray := func(t *testing.T, name string, arrVal Value, wantLen int) {
+		t.Helper()
+		vm.Set("arr", arrVal)
+		vm.Set("wantLen", wantLen)
+		v, err := vm.RunString(`
+			arr.length === wantLen &&
+			Object.prototype.hasOwnProperty.call(arr, "0") &&
+			arr[0] === undefined &&
+			arr.slice().length === wantLen &&
+			arr.toSorted().length === wantLen
+		`)
+		if err != nil {
+			t.Fatalf("%s verification failed: %v", name, err)
+		}
+		if !v.SameAs(valueTrue) {
+			t.Fatalf("%s failed dense/undefined check", name)
+		}
+	}
+
+	t.Run("Array constructor", func(t *testing.T) {
+		ctor, ok := AssertConstructor(vm.Get("Array"))
+		if !ok {
+			t.Fatal("Array is not a constructor")
+		}
+		a1, err := ctor(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "new Array(nil)", a1, 1)
+
+		a2, err := ctor(nil, nil, intToValue(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "new Array(nil, 1)", a2, 2)
+	})
+
+	t.Run("Array.of", func(t *testing.T) {
+		ofVal, err := vm.RunString(`Array.of`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ofFn, ok := AssertFunction(ofVal)
+		if !ok {
+			t.Fatal("Array.of is not callable")
+		}
+		res, err := ofFn(vm.Get("Array"), nil, intToValue(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "Array.of(nil, 1)", res, 2)
+	})
+
+	t.Run("Array.prototype.push", func(t *testing.T) {
+		pushVal, err := vm.RunString(`Array.prototype.push`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushFn, _ := AssertFunction(pushVal)
+		arr, _ := vm.RunString(`[]`)
+		if _, err := pushFn(arr, nil, intToValue(1)); err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "push(nil, 1)", arr, 2)
+	})
+
+	t.Run("Array.prototype.unshift", func(t *testing.T) {
+		unshiftVal, err := vm.RunString(`Array.prototype.unshift`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unshiftFn, _ := AssertFunction(unshiftVal)
+
+		dense, _ := vm.RunString(`[1]`)
+		if _, err := unshiftFn(dense, nil); err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "unshift dense", dense, 2)
+
+		sparse, _ := vm.RunString(`[, 1]`)
+		if _, err := unshiftFn(sparse, nil); err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "unshift sparse", sparse, 3)
+	})
+
+	t.Run("Array.prototype.splice", func(t *testing.T) {
+		spliceVal, err := vm.RunString(`Array.prototype.splice`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spliceFn, _ := AssertFunction(spliceVal)
+
+		dense, _ := vm.RunString(`[1]`)
+		if _, err := spliceFn(dense, intToValue(0), intToValue(0), nil); err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "splice dense", dense, 2)
+
+		sparse, _ := vm.RunString(`[, 1]`)
+		if _, err := spliceFn(sparse, intToValue(0), intToValue(0), nil); err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "splice sparse", sparse, 3)
+	})
+
+	t.Run("Array.prototype.toSpliced", func(t *testing.T) {
+		toSplicedVal, err := vm.RunString(`Array.prototype.toSpliced`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		toSplicedFn, _ := AssertFunction(toSplicedVal)
+
+		dense, _ := vm.RunString(`[1]`)
+		resDense, err := toSplicedFn(dense, intToValue(0), intToValue(0), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "toSpliced dense", resDense, 2)
+
+		sparse, _ := vm.RunString(`[, 1]`)
+		resSparse, err := toSplicedFn(sparse, intToValue(0), intToValue(0), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyDenseArray(t, "toSpliced sparse", resSparse, 3)
+	})
 }
 
 func TestArrayCircularReferenceToString(t *testing.T) {

@@ -86,7 +86,7 @@ func (r *Runtime) math_hypot(call FunctionCall) Value {
 	var hasNaN bool
 	absValues := make([]float64, 0, len(call.Arguments))
 	for _, v := range call.Arguments {
-		arg := nilSafe(v).ToFloat()
+		arg := v.ToFloat()
 		if math.IsNaN(arg) {
 			hasNaN = true
 		} else {
@@ -146,7 +146,7 @@ func (r *Runtime) math_max(call FunctionCall) Value {
 	result := math.Inf(-1)
 	args := call.Arguments
 	for i, arg := range args {
-		n := nilSafe(arg).ToFloat()
+		n := arg.ToFloat()
 		if math.IsNaN(n) {
 			args = args[i+1:]
 			goto NaNLoop
@@ -159,7 +159,7 @@ func (r *Runtime) math_max(call FunctionCall) Value {
 NaNLoop:
 	// All arguments still need to be coerced to number according to the specs.
 	for _, arg := range args {
-		nilSafe(arg).ToFloat()
+		arg.ToFloat()
 	}
 	return _NaN
 }
@@ -168,7 +168,7 @@ func (r *Runtime) math_min(call FunctionCall) Value {
 	result := math.Inf(1)
 	args := call.Arguments
 	for i, arg := range args {
-		n := nilSafe(arg).ToFloat()
+		n := arg.ToFloat()
 		if math.IsNaN(n) {
 			args = args[i+1:]
 			goto NaNLoop
@@ -181,7 +181,7 @@ func (r *Runtime) math_min(call FunctionCall) Value {
 NaNLoop:
 	// All arguments still need to be coerced to number according to the specs.
 	for _, arg := range args {
-		nilSafe(arg).ToFloat()
+		arg.ToFloat()
 	}
 	return _NaN
 }

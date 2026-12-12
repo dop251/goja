@@ -278,7 +278,7 @@ func (f *baseJsFuncObject) construct(args []Value, newTarget *Object) *Object {
 	obj := r.newBaseObject(proto, classObject).val
 	ret := f.call(FunctionCall{
 		This:      obj,
-		Arguments: args,
+		Arguments: nilSafeArgs(args),
 	}, newTarget)
 
 	if ret, ok := ret.(*Object); ok {
@@ -314,7 +314,7 @@ func (f *classFuncObject) export(*objectExportCtx) interface{} {
 func (f *classFuncObject) createInstance(args []Value, newTarget *Object) (instance *Object) {
 	if f.derived {
 		if ctor := f.prototype.self.assertConstructor(); ctor != nil {
-			instance = ctor(args, newTarget)
+			instance = ctor(nilSafeArgs(args), newTarget)
 		} else {
 			panic(f.val.runtime.NewTypeError("Super constructor is not a constructor"))
 		}
@@ -467,7 +467,7 @@ func (f *baseJsFuncObject) _call(args []Value, newTarget, this Value) Value {
 }
 
 func (f *baseJsFuncObject) call(call FunctionCall, newTarget Value) Value {
-	return f._call(call.Arguments, newTarget, nilSafe(call.This))
+	return f._call(call.Arguments, newTarget, call.This)
 }
 
 func (f *baseJsFuncObject) export(*objectExportCtx) interface{} {
@@ -558,7 +558,7 @@ func (f *nativeFuncObject) defaultConstruct(ccall func(ConstructorCall) *Object,
 	obj := f.createInstance(newTarget)
 	ret := ccall(ConstructorCall{
 		This:      obj,
-		Arguments: args,
+		Arguments: nilSafeArgs(args),
 		NewTarget: newTarget,
 	})
 
@@ -1060,7 +1060,7 @@ func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, 
 }
 
 func (g *generatorObject) callDelegated(method func(FunctionCall) Value, v Value) (Value, bool) {
-	res := g.val.runtime.toObject(method(FunctionCall{This: g.delegated.iterator, Arguments: []Value{v}}))
+	res := g.val.runtime.toObject(method(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
 	if iteratorComplete(res) {
 		g.delegated = nil
 		return iteratorValue(res), true
@@ -1080,7 +1080,7 @@ func (g *generatorObject) nextResult(v Value) (Value, bool) {
 			if g.delegated.nextRes != nil {
 				value, valid = g.delegated.nextRes(v)
 			} else {
-				res := g.val.runtime.toObject(g.delegated.next(FunctionCall{This: g.delegated.iterator, Arguments: []Value{v}}))
+				res := g.val.runtime.toObject(g.delegated.next(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
 				value = iteratorValue(res)
 				valid = !iteratorComplete(res)
 			}

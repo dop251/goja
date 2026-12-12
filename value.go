@@ -521,7 +521,7 @@ func (p *valueProperty) get(this Value) Value {
 	}
 	call, _ := p.getterFunc.self.assertCallable()
 	return call(FunctionCall{
-		This: this,
+		This: nilSafe(this),
 	})
 }
 
@@ -532,8 +532,8 @@ func (p *valueProperty) set(this, v Value) {
 	}
 	call, _ := p.setterFunc.self.assertCallable()
 	call(FunctionCall{
-		This:      this,
-		Arguments: []Value{v},
+		This:      nilSafe(this),
+		Arguments: []Value{nilSafe(v)},
 	})
 }
 

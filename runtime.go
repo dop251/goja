@@ -936,7 +936,7 @@ func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 }
 
 func (r *Runtime) builtin_new(construct *Object, args []Value) *Object {
-	return r.toConstructor(construct)(args, construct)
+	return r.toConstructor(construct)(nilSafeArgs(args), construct)
 }
 
 func (r *Runtime) builtin_thrower(call FunctionCall) Value {
@@ -2575,7 +2575,7 @@ func AssertFunction(v Value) (Callable, bool) {
 				err = obj.runtime.runWrapped(func() {
 					ret = f(FunctionCall{
 						This:      nilSafe(this),
-						Arguments: args,
+						Arguments: nilSafeArgs(args),
 					})
 				})
 				return
@@ -2595,7 +2595,7 @@ func AssertConstructor(v Value) (Constructor, bool) {
 		if ctor := obj.self.assertConstructor(); ctor != nil {
 			return func(newTarget *Object, args ...Value) (ret *Object, err error) {
 				err = obj.runtime.runWrapped(func() {
-					ret = ctor(args, newTarget)
+					ret = ctor(nilSafeArgs(args), newTarget)
 				})
 				return
 			}, true
@@ -3109,6 +3109,18 @@ func nilSafe(v Value) Value {
 	return _undefined
 }
 
+// nilSafeArgs replaces nil values in args with undefined in place. These are
+// always argument slices, where nil has no meaning and is equivalent to
+// undefined.
+func nilSafeArgs(args []Value) []Value {
+	for i, arg := range args {
+		if arg == nil {
+			args[i] = _undefined
+		}
+	}
+	return args
+}
+
 func isArray(object *Object) bool {
 	self := object.self
 	if proxy, ok := self.(*proxyObject); ok {
@@ -3203,12 +3215,12 @@ func (r *Runtime) trackPromiseRejection(p *Promise, operation PromiseRejectionOp
 }
 
 func (r *Runtime) callJobCallback(job *jobCallback, this Value, args ...Value) Value {
-	return job.callback(FunctionCall{This: nilSafe(this), Arguments: args})
+	return job.callback(FunctionCall{This: nilSafe(this), Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) invoke(v Value, p unistring.String, args ...Value) Value {
 	o := v.ToObject(r)
-	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: args})
+	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) iterableToList(iterable Value, method func(FunctionCall) Value) []Value {
