@@ -212,6 +212,10 @@ type Runtime struct {
 	// Stack for tracking objects currently being converted to string
 	// to detect and handle circular references
 	toStringStack []*Object
+
+	// Upper bound for a single regexp2 match, 0 meaning no limit. See
+	// SetRegexpMatchTimeout.
+	regexpMatchTimeout time.Duration
 }
 
 type StackFrame struct {
@@ -2552,6 +2556,21 @@ func (r *Runtime) SetParserOptions(opts ...parser.Option) {
 // from the vm goroutine or when the vm is not running.
 func (r *Runtime) SetMaxCallStackSize(size int) {
 	r.vm.maxCallStackSize = size
+}
+
+// SetRegexpMatchTimeout sets the upper bound for a single regular expression match performed by this Runtime.
+// Regular expressions are evaluated by regexp2, which backtracks and therefore cannot be stopped by Interrupt()
+// while a match is in progress; a catastrophic pattern can keep the goroutine busy indefinitely. With a positive
+// timeout such a match is aborted and a *RangeError is thrown, which makes the runtime recoverable. A value <= 0
+// means no limit, which is the default and matches the behaviour of previous versions.
+//
+// The timeout applies to the search for a single match, not to the whole operation, so it bounds each step of
+// e.g. String.prototype.replaceAll() rather than their sum. It is applied when a regular expression is compiled
+// or instantiated, so it affects expressions created after the call.
+// This method (as the rest of the Set* methods) is not safe for concurrent use and may only be called
+// from the vm goroutine or when the vm is not running.
+func (r *Runtime) SetRegexpMatchTimeout(timeout time.Duration) {
+	r.regexpMatchTimeout = timeout
 }
 
 // New is an equivalent of the 'new' operator allowing to call it directly from Go.
