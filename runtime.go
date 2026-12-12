@@ -1320,6 +1320,29 @@ func safeMul(left, right int) int {
 	panic(rangeError("Integer overflow"))
 }
 
+// safeMul32 is like safeMul, but only checks for overflow on 32-bit platforms.
+// The operands used by the TypedArray and DataView code are bounded by the
+// ECMAScript index range, which fits into an int on 64-bit platforms, so the
+// check is a no-op there.
+func safeMul32(left, right int) int {
+	if bits.UintSize == 32 {
+		return safeMul(left, right)
+	}
+	return left * right
+}
+
+// safeAdd32 is like safeMul32, but for addition. See safeMul32.
+func safeAdd32(left, right int) int {
+	if bits.UintSize == 32 {
+		res := left + right
+		if (right > 0 && res < left) || (right < 0 && res > left) {
+			panic(rangeError("Integer overflow"))
+		}
+		return res
+	}
+	return left + right
+}
+
 func toStringLen(n int) int {
 	if n < 0 {
 		panic(rangeError("Invalid string length"))

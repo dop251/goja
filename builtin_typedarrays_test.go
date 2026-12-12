@@ -3,6 +3,7 @@ package goja
 import (
 	"bytes"
 	"fmt"
+	"math/bits"
 	"testing"
 )
 
@@ -969,4 +970,43 @@ func TestTypedArrayDetachedFindAndForEach(t *testing.T) {
 			t.Fatalf("%s on detached buffer returned %#v, want undefined", tc.name, res)
 		}
 	}
+}
+
+func TestTypedArrayLengthOverflow32Bit(t *testing.T) {
+	if bits.UintSize != 32 {
+		t.Skip("requires a 32-bit int")
+	}
+	const SCRIPT = `
+	assert.throws(RangeError, function() {
+		new Uint32Array(1073741825);
+	});
+	assert.throws(RangeError, function() {
+		new Uint32Array(1073741824);
+	});
+	assert.throws(RangeError, function() {
+		new Float64Array(536870913);
+	});
+	assert.throws(RangeError, function() {
+		new Uint32Array(new ArrayBuffer(4), 0, 1073741825);
+	});
+	assert.throws(RangeError, function() {
+		new Uint8Array(new ArrayBuffer(2), 2, 2147483646);
+	});
+	assert.sameValue(new Uint32Array(new ArrayBuffer(4), 0, 1).length, 1);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDataViewLengthOverflow32Bit(t *testing.T) {
+	if bits.UintSize != 32 {
+		t.Skip("requires a 32-bit int")
+	}
+	const SCRIPT = `
+	assert.throws(RangeError, function() {
+		new DataView(new ArrayBuffer(16), 2, 2147483646);
+	});
+	const ab = new ArrayBuffer(16);
+	assert.sameValue(new DataView(ab, 2, 14).byteLength, 14);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
