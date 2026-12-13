@@ -194,6 +194,8 @@ type Runtime struct {
 	_collator       *collate.Collator
 	parserOptions   []parser.Option
 
+	rootClass *tinyClass
+
 	symbolRegistry map[unistring.String]*Symbol
 
 	fieldsInfoCache  map[reflect.Type]*reflectFieldsInfo
@@ -461,6 +463,12 @@ func (r *Runtime) init() {
 	r.globalObject = &Object{runtime: r}
 	r.newTemplatedObject(getGlobalObjectTemplate(), r.globalObject)
 
+	rootClassKeys := make([]unistring.String, 0)
+	r.rootClass = &tinyClass{
+		keys:       &rootClassKeys,
+		extensible: true,
+	}
+
 	r.vm = &vm{
 		r: r,
 	}
@@ -520,6 +528,18 @@ func (r *Runtime) newBaseObject(proto *Object, class string) (o *baseObject) {
 	return newBaseObjectObj(v, proto, class)
 }
 
+func (r *Runtime) newTinyObject(proto *Object) (o *tinyObject) {
+	stats.incTinyObjectCreates()
+	v := &Object{runtime: r}
+	o = &tinyObject{
+		class:     r.rootClass,
+		prototype: proto,
+		val:       v,
+	}
+	v.self = o
+	return
+}
+
 func (r *Runtime) newGuardedObject(proto *Object, class string) (o *guardedObject) {
 	v := &Object{runtime: r}
 	o = newGuardedObj(proto, class)
@@ -529,13 +549,17 @@ func (r *Runtime) newGuardedObject(proto *Object, class string) (o *guardedObjec
 	return
 }
 
-func (r *Runtime) NewObject() (v *Object) {
+func (r *Runtime) newBaseObjectVal() *Object {
 	return r.newBaseObject(r.global.ObjectPrototype, classObject).val
+}
+
+func (r *Runtime) NewObject() (v *Object) {
+	return r.newTinyObject(r.global.ObjectPrototype).val
 }
 
 // CreateObject creates an object with given prototype. Equivalent of Object.create(proto).
 func (r *Runtime) CreateObject(proto *Object) *Object {
-	return r.newBaseObject(proto, classObject).val
+	return r.newTinyObject(proto).val
 }
 
 func (r *Runtime) NewArray(items ...interface{}) *Object {
@@ -678,7 +702,7 @@ func (r *Runtime) newNativeConstructor(call func(ConstructorCall) *Object, name 
 		},
 	}
 
-	f.f = func(c FunctionCall) Value {
+	f.callFn = func(c FunctionCall) Value {
 		thisObj, _ := c.This.(*Object)
 		if thisObj != nil {
 			res := call(ConstructorCall{
@@ -693,14 +717,14 @@ func (r *Runtime) newNativeConstructor(call func(ConstructorCall) *Object, name 
 		return f.defaultConstruct(call, c.Arguments, nil)
 	}
 
-	f.construct = func(args []Value, newTarget *Object) *Object {
+	f.constructFn = func(args []Value, newTarget *Object) *Object {
 		return f.defaultConstruct(call, args, newTarget)
 	}
 
 	v.self = f
 	f.init(name, intToValue(length))
 
-	proto := r.NewObject()
+	proto := r.newBaseObjectVal()
 	proto.self._putProp("constructor", v, true, false, true)
 	f._putProp("prototype", proto, true, false, false)
 
@@ -732,9 +756,9 @@ func (r *Runtime) newNativeFuncAndConstruct(v *Object, call func(call FunctionCa
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn:      call,
+			constructFn: ctor,
 		},
-		f:         call,
-		construct: ctor,
 	}
 	v.self = f
 	f.init(name, l)
@@ -756,8 +780,8 @@ func (r *Runtime) newNativeFunc(call func(FunctionCall) Value, name unistring.St
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn: call,
 		},
-		f: call,
 	}
 	v.self = f
 	f.init(name, intToValue(int64(length)))
@@ -776,8 +800,8 @@ func (r *Runtime) newIteratorNextFunc(call func(FunctionCall) Value, length int6
 					extensible: true,
 					prototype:  r.getFunctionPrototype(),
 				},
+				callFn: call,
 			},
-			f: call,
 		},
 		getNextResult: getNextResult,
 	}
@@ -799,8 +823,8 @@ func (r *Runtime) newWrappedFunc(value reflect.Value) *Object {
 					extensible: true,
 					prototype:  r.getFunctionPrototype(),
 				},
+				callFn: r.wrapReflectFunc(value),
 			},
-			f: r.wrapReflectFunc(value),
 		},
 		wrapped: value,
 	}
@@ -822,9 +846,9 @@ func (r *Runtime) newNativeFuncConstructObj(v *Object, construct func(args []Val
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn:      r.constructToCall(construct, proto),
+			constructFn: r.wrapNativeConstruct(construct, v, proto),
 		},
-		f:         r.constructToCall(construct, proto),
-		construct: r.wrapNativeConstruct(construct, v, proto),
 	}
 
 	f.init(name, intToValue(int64(length)))
@@ -845,8 +869,8 @@ func (r *Runtime) newNativeFuncConstructProto(v *Object, construct func(args []V
 	f.extensible = true
 	v.self = f
 	f.prototype = proto
-	f.f = r.constructToCall(construct, prototype)
-	f.construct = r.wrapNativeConstruct(construct, v, prototype)
+	f.callFn = r.constructToCall(construct, prototype)
+	f.constructFn = r.wrapNativeConstruct(construct, v, prototype)
 	f.init(name, intToValue(length))
 	if prototype != nil {
 		f._putProp("prototype", prototype, false, false, false)
@@ -876,11 +900,11 @@ func (r *Runtime) builtin_Number(call FunctionCall) Value {
 			if bigint, ok := primValue.(*valueBigInt); ok {
 				return bigint.numberValue()
 			}
-			return primValue.ToNumber()
+			return toNumberValue(primValue)
 		case *valueBigInt:
 			return t.numberValue()
 		default:
-			return t.ToNumber()
+			return toNumberValue(t)
 		}
 	} else {
 		return valueInt(0)
@@ -896,12 +920,12 @@ func (r *Runtime) builtin_newNumber(args []Value, proto *Object) *Object {
 			if bigint, ok := primValue.(*valueBigInt); ok {
 				v = bigint.numberValue()
 			} else {
-				v = primValue.ToNumber()
+				v = toNumberValue(primValue)
 			}
 		case *valueBigInt:
 			v = t.numberValue()
 		default:
-			v = t.ToNumber()
+			v = toNumberValue(t)
 		}
 	} else {
 		v = intToValue(0)
@@ -1041,7 +1065,7 @@ func (r *Runtime) checkObjectCoercible(v Value) {
 }
 
 func toInt8(v Value) int8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int8(i)
 	}
@@ -1056,7 +1080,7 @@ func toInt8(v Value) int8 {
 }
 
 func toUint8(v Value) uint8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint8(i)
 	}
@@ -1071,7 +1095,7 @@ func toUint8(v Value) uint8 {
 }
 
 func toUint8Clamp(v Value) uint8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		if i < 0 {
 			return 0
@@ -1110,7 +1134,7 @@ func toUint8Clamp(v Value) uint8 {
 }
 
 func toInt16(v Value) int16 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int16(i)
 	}
@@ -1146,7 +1170,7 @@ func floatToUint32(f float64) uint32 {
 }
 
 func toUint16(v Value) uint16 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint16(i)
 	}
@@ -1158,7 +1182,7 @@ func toUint16(v Value) uint16 {
 }
 
 func toInt32(v Value) int32 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int32(i)
 	}
@@ -1170,7 +1194,7 @@ func toInt32(v Value) int32 {
 }
 
 func toUint32(v Value) uint32 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint32(i)
 	}
@@ -1182,7 +1206,7 @@ func toUint32(v Value) uint32 {
 }
 
 func toInt64(v Value) int64 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int64(i)
 	}
@@ -1197,7 +1221,7 @@ func toInt64(v Value) int64 {
 }
 
 func toUint64(v Value) uint64 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint64(i)
 	}
@@ -1212,7 +1236,7 @@ func toUint64(v Value) uint64 {
 }
 
 func toInt(v Value) int {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int(i)
 	}
@@ -1227,7 +1251,7 @@ func toInt(v Value) int {
 }
 
 func toUint(v Value) uint {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint(i)
 	}
@@ -1283,7 +1307,7 @@ repeat:
 	default:
 		// Legacy behaviour as specified in https://tc39.es/ecma262/#sec-arraysetlength (see the note)
 		n2 := toUint32(v)
-		n1 := v.ToNumber()
+		n1 := toNumberValue(v)
 		if f, ok := n1.(valueFloat); ok {
 			f := float64(f)
 			if f != 0 || !math.Signbit(f) {
@@ -2806,8 +2830,29 @@ func createDataPropertyOrThrow(o *Object, p Value, v Value) {
 	}, true)
 }
 
+func toStringValue(v Value) Value {
+	switch s := v.(type) {
+	case asciiString, unicodeString, valueInt, valueFloat, valueBool:
+		return v
+	case *concatString:
+		if left, right := s.load(); right == nil {
+			return toStringValue(left)
+		}
+		return v
+	}
+	return v.ToString()
+}
+
+func toNumberValue(v Value) Value {
+	switch v := v.(type) {
+	case valueInt, valueFloat:
+		return v
+	}
+	return v.ToNumber()
+}
+
 func toPropertyKey(key Value) Value {
-	return key.ToString()
+	return toStringValue(key)
 }
 
 func (r *Runtime) getVStr(v Value, p unistring.String) Value {

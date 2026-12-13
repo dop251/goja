@@ -268,7 +268,7 @@ func (r *Runtime) bigintproto_toString(call FunctionCall) Value {
 }
 
 func (r *Runtime) bigint_asIntN(call FunctionCall) Value {
-	bits := r.toIndex64(call.Argument(0).ToNumber())
+	bits := r.toIndex64(toNumberValue(call.Argument(0)))
 	bigint := toBigInt(call.Argument(1))
 
 	// Avoid allocating 2^bits when the value is already in range.
@@ -287,7 +287,7 @@ func (r *Runtime) bigint_asIntN(call FunctionCall) Value {
 }
 
 func (r *Runtime) bigint_asUintN(call FunctionCall) Value {
-	bits := r.toIndex64(call.Argument(0).ToNumber())
+	bits := r.toIndex64(toNumberValue(call.Argument(0)))
 	bigint := (*big.Int)(toBigInt(call.Argument(1)))
 	// Avoid allocating 2^bits when the value is already in range.
 	if bigint.Sign() >= 0 && int64(bigint.BitLen()) <= bits {

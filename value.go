@@ -58,7 +58,15 @@ var (
 	reflectTypeError    = reflect.TypeOf((*error)(nil)).Elem()
 )
 
-var intCache [256]Value
+const (
+	// intCache covers values from intCacheMin to intCacheMax-1. Note, values from 0 to 255
+	// are also allocation-free without the cache (the runtime boxes them into a static array),
+	// the point of the cache is the rest of the range which is common for loop counters.
+	intCacheMin = -256
+	intCacheMax = 16384
+)
+
+var intCache [intCacheMax - intCacheMin]Value
 
 // Value represents an ECMAScript value.
 //
@@ -133,12 +141,12 @@ type memberUnresolved struct {
 
 type valueProperty struct {
 	value        Value
+	getterFunc   *Object
+	setterFunc   *Object
 	writable     bool
 	configurable bool
 	enumerable   bool
 	accessor     bool
-	getterFunc   *Object
-	setterFunc   *Object
 }
 
 var (
@@ -698,7 +706,7 @@ func (f valueFloat) hash(*maphash.Hash) uint64 {
 }
 
 func (o *Object) ToInteger() int64 {
-	return o.toPrimitiveNumber().ToNumber().ToInteger()
+	return toNumberValue(o.toPrimitiveNumber()).ToInteger()
 }
 
 func (o *Object) toString() String {
@@ -710,7 +718,7 @@ func (o *Object) string() unistring.String {
 }
 
 func (o *Object) ToString() Value {
-	return o.toPrimitiveString().ToString()
+	return toStringValue(o.toPrimitiveString())
 }
 
 func (o *Object) String() string {
@@ -730,7 +738,7 @@ func (o *Object) ToObject(*Runtime) *Object {
 }
 
 func (o *Object) ToNumber() Value {
-	return o.toPrimitiveNumber().ToNumber()
+	return toNumberValue(o.toPrimitiveNumber())
 }
 
 func (o *Object) SameAs(other Value) bool {
@@ -1213,7 +1221,7 @@ func typeErrorResult(throw bool, args ...interface{}) {
 }
 
 func init() {
-	for i := 0; i < 256; i++ {
-		intCache[i] = valueInt(i - 256)
+	for i := range intCache {
+		intCache[i] = valueInt(int64(i) + int64(intCacheMin))
 	}
 }

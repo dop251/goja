@@ -529,8 +529,8 @@ type instruction interface {
 }
 
 func intToValue(i int64) Value {
-	if idx := 256 + i; idx >= 0 && idx < 256 {
-		return intCache[idx]
+	if i >= intCacheMin && i < intCacheMax {
+		return intCache[i-intCacheMin]
 	}
 	if i >= -maxInt && i <= maxInt {
 		return valueInt(i)
@@ -564,14 +564,12 @@ func floatToValue(f float64) (result Value) {
 
 func toNumeric(value Value) Value {
 	switch v := value.(type) {
-	case valueInt, *valueBigInt:
+	case valueInt, *valueBigInt, valueFloat:
 		return v
-	case valueFloat:
-		return floatToValue(float64(v))
 	case *Object:
 		primValue := v.toPrimitiveNumber()
-		if bigint, ok := primValue.(*valueBigInt); ok {
-			return bigint
+		if _, ok := primValue.(*valueBigInt); ok {
+			return primValue
 		}
 		return primValue.ToNumber()
 	}
@@ -1761,7 +1759,7 @@ type _plus struct{}
 var plus _plus
 
 func (_plus) exec(vm *vm) {
-	vm.stack[vm.sp-1] = vm.stack[vm.sp-1].ToNumber()
+	vm.stack[vm.sp-1] = toNumberValue(vm.stack[vm.sp-1])
 	vm.pc++
 }
 
@@ -2943,6 +2941,7 @@ func (_pushArrayItem) exec(vm *vm) {
 	arr := vm.stack[vm.sp-2].(*Object).self.(*arrayObject)
 	if arr.length < math.MaxUint32 {
 		arr.length++
+		arr.lenValue = nil
 	} else {
 		vm.throw(vm.r.newError(vm.r.getRangeError(), "Invalid array length"))
 		return
@@ -2965,6 +2964,7 @@ func (_pushArraySpread) exec(vm *vm) {
 	vm.r.getIterator(vm.stack[vm.sp-1], nil).iterate(func(val Value) {
 		if arr.length < math.MaxUint32 {
 			arr.length++
+			arr.lenValue = nil
 		} else {
 			vm.throw(vm.r.newError(vm.r.getRangeError(), "Invalid array length"))
 			return
@@ -5663,11 +5663,11 @@ func (c *getTaggedTmplObject) exec(vm *vm) {
 	raw := vm.r.newArrayObject()
 	setArrayValues(raw, c.raw)
 
-	cooked.propValueCount = len(c.cooked)
-	cooked.lengthProp.writable = false
+	cooked.propValueCount = uint32(len(c.cooked))
+	cooked.lenWritable = false
 
-	raw.propValueCount = len(c.raw)
-	raw.lengthProp.writable = false
+	raw.propValueCount = uint32(len(c.raw))
+	raw.lenWritable = false
 
 	raw.preventExtensions(true)
 	raw.val.self = &taggedTemplateArray{

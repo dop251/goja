@@ -8,7 +8,7 @@ import (
 func (r *Runtime) builtin_Object(args []Value, newTarget *Object) *Object {
 	if newTarget != nil && newTarget != r.getObject() {
 		proto := r.getPrototypeFromCtor(newTarget, nil, r.global.ObjectPrototype)
-		return r.newBaseObject(proto, classObject).val
+		return r.CreateObject(proto)
 	}
 	if len(args) > 0 {
 		arg := args[0]
@@ -230,7 +230,7 @@ func (r *Runtime) object_create(call FunctionCall) Value {
 			r.typeErrorResult(true, "Object prototype may only be an Object or null: %s", arg.String())
 		}
 	}
-	o := r.newBaseObject(proto, classObject).val
+	o := r.CreateObject(proto)
 
 	if props := call.Argument(1); props != _undefined {
 		r._defineProperties(o, props)
@@ -266,7 +266,7 @@ func (r *Runtime) object_seal(call FunctionCall) Value {
 		}
 
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
-			if prop, ok := item.value.(*valueProperty); ok {
+			if prop, ok := item.value.(*valueProperty); ok && item.enumerable == _ENUM_UNKNOWN {
 				prop.configurable = false
 			} else {
 				obj.defineOwnProperty(item.name, descr, true)
@@ -284,7 +284,7 @@ func (r *Runtime) object_freeze(call FunctionCall) Value {
 		obj.self.preventExtensions(true)
 
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
-			if prop, ok := item.value.(*valueProperty); ok {
+			if prop, ok := item.value.(*valueProperty); ok && item.enumerable == _ENUM_UNKNOWN {
 				prop.configurable = false
 				if !prop.accessor {
 					prop.writable = false
@@ -625,7 +625,7 @@ func (r *Runtime) object_fromEntries(call FunctionCall) Value {
 	o := call.Argument(0)
 	r.checkObjectCoercible(o)
 
-	result := r.newBaseObject(r.global.ObjectPrototype, classObject).val
+	result := r.NewObject()
 
 	iter := r.getIterator(o, nil)
 	iter.iterate(func(nextValue Value) {

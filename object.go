@@ -226,19 +226,22 @@ type objectImpl interface {
 }
 
 type baseObject struct {
-	class      string
-	val        *Object
-	prototype  *Object
-	extensible bool
+	val       *Object
+	prototype *Object
 
-	values    map[unistring.String]Value
-	propNames []unistring.String
-
-	lastSortedPropLen, idxPropCount int
+	values map[unistring.String]Value
 
 	symValues *orderedMap
 
 	privateElements map[*privateEnvType]*privateElements
+
+	propNames []unistring.String
+
+	class string
+
+	lastSortedPropLen, idxPropCount int
+
+	extensible bool
 }
 
 type guardedObject struct {
@@ -291,7 +294,6 @@ func (f ConstructorCall) Argument(idx int) Value {
 }
 
 func (o *baseObject) init() {
-	o.values = make(map[unistring.String]Value)
 }
 
 func (o *baseObject) className() string {
@@ -567,6 +569,7 @@ func (o *baseObject) setOwnStr(name unistring.String, val Value, throw bool) boo
 			o.val.runtime.typeErrorResult(throw, "Cannot add property %s, object is not extensible", name)
 			return false
 		} else {
+			o._prepareValues()
 			o.values[name] = val
 			names := copyNamesIfNeeded(o.propNames, 1)
 			o.propNames = append(names, name)
@@ -581,6 +584,7 @@ func (o *baseObject) setOwnStr(name unistring.String, val Value, throw bool) boo
 			prop.set(o.val, val)
 		}
 	} else {
+		o._prepareValues()
 		o.values[name] = val
 	}
 	return true
@@ -705,7 +709,7 @@ func (o *baseObject) setForeignSym(name *Symbol, val, receiver Value, throw bool
 		}
 	} else {
 		if proto := o.prototype; proto != nil {
-			if receiver != o.val {
+			if receiver != proto {
 				return proto.self.setForeignSym(name, val, receiver, throw)
 			}
 			return proto.self.setOwnSym(name, val, throw), true
@@ -865,6 +869,7 @@ func (o *baseObject) _defineOwnProperty(name unistring.String, getName func() un
 func (o *baseObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	existingVal := o.values[name]
 	if v, ok := o._defineOwnProperty(name, nil, existingVal, descr, throw); ok {
+		o._prepareValues()
 		o.values[name] = v
 		if existingVal == nil {
 			names := copyNamesIfNeeded(o.propNames, 1)
@@ -894,12 +899,19 @@ func (o *baseObject) defineOwnPropertySym(s *Symbol, descr PropertyDescriptor, t
 	return false
 }
 
+func (o *baseObject) _prepareValues() {
+	if o.values == nil {
+		o.values = make(map[unistring.String]Value)
+	}
+}
+
 func (o *baseObject) _put(name unistring.String, v Value) {
 	if _, exists := o.values[name]; !exists {
 		names := copyNamesIfNeeded(o.propNames, 1)
 		o.propNames = append(names, name)
 	}
 
+	o._prepareValues()
 	o.values[name] = v
 }
 
@@ -1397,15 +1409,17 @@ func (i *objectSymbolIter) next() (propIterItem, iterNextFunc) {
 	return propIterItem{}, nil
 }
 
+func (o *baseObject) _iterStop() (propIterItem, iterNextFunc) {
+	return propIterItem{}, nil
+}
+
 func (o *baseObject) iterateSymbols() iterNextFunc {
 	if o.symValues != nil {
 		return (&objectSymbolIter{
 			iter: o.symValues.newIter(),
 		}).next
 	}
-	return func() (propIterItem, iterNextFunc) {
-		return propIterItem{}, nil
-	}
+	return o._iterStop
 }
 
 type objectAllPropIter struct {
