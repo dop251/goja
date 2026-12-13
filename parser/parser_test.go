@@ -1772,3 +1772,42 @@ func TestParseNestingDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParsePrivateConstructorMethod(t *testing.T) {
+	// test262 covers static #constructor methods and #constructor fields,
+	// but not non-static private #constructor methods.
+	errCases := []struct {
+		src  string
+		want string
+	}{
+		{`class C { #constructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { #\u0063onstructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { #\u{63}onstructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { get #constructor() {} }`, "(anonymous): Line 1:15 Class constructor may not be an accessor"},
+		{`class C { set #constructor(v) {} }`, "(anonymous): Line 1:15 Class constructor may not be an accessor"},
+		{`class C { *#constructor() {} }`, "(anonymous): Line 1:12 Class constructor may not be a generator"},
+		{`class C { async #constructor() {} }`, "(anonymous): Line 1:17 Class constructor may not be an async method"},
+		{`class C { async *#constructor() {} }`, "(anonymous): Line 1:18 Class constructor may not be an async method"},
+	}
+	for _, tc := range errCases {
+		_, err := ParseFile(nil, "", tc.src, 0)
+		e1 := firstErr(err)
+		if e1 == nil {
+			t.Errorf("%s: expected error %q, got nil", tc.src, tc.want)
+		} else if e1.Error() != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, e1.Error(), tc.want)
+		}
+	}
+
+	validCases := []string{
+		`class C { #constructorLike() {} }`,
+		`class C { #constructor_() {} }`,
+		`class C { ["constructor"]() {} }`,
+		`class C { constructor() {} #x() {} }`,
+	}
+	for _, src := range validCases {
+		if _, err := ParseFile(nil, "", src, 0); err != nil {
+			t.Errorf("%s: unexpected error: %v", src, err)
+		}
+	}
+}
