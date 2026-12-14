@@ -7489,3 +7489,16 @@ func TestDummyModeNoScopeSideEffects(t *testing.T) {
 	checkStashless("g", `function g() { if (false) { arguments; } return 1; }`)
 	checkStashless("h", `function h() { if (false) { (() => a); } var a = 1; return a; }`)
 }
+
+func TestObjectRestTrailingCommaSyntaxError(t *testing.T) {
+	for _, src := range []string{
+		"var {...a,} = {x: 1};",
+		"({...a,} = {x: 1});",
+		"function f({...b,}) {}",
+	} {
+		_, err := Compile("", src, false)
+		if _, ok := err.(*CompilerSyntaxError); !ok {
+			t.Errorf("%s: expected CompilerSyntaxError, got %v", src, err)
+		}
+	}
+}
