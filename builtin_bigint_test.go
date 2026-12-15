@@ -226,3 +226,15 @@ func BenchmarkStringToBigInt(b *testing.B) {
 		}
 	})
 }
+
+func TestBigIntPrototypeOwnProperties(t *testing.T) {
+	const SCRIPT = `
+	assert(compareArray(Object.getOwnPropertyNames(BigInt.prototype).sort(), ["constructor", "toLocaleString", "toString", "valueOf"]), "own property names");
+	const o = Object(1n);
+	assert.sameValue(o.length, undefined, "length");
+	assert.sameValue(o.name, undefined, "name");
+	assert.sameValue(Array.prototype.push.call(o, 5), 1, "push");
+	assert.sameValue(o[0], 5);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
