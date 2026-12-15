@@ -379,6 +379,19 @@ func TestArrayProto(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArrayProtoOwnKeysLength(t *testing.T) {
+	const SCRIPT = `
+	assert(Reflect.ownKeys(Array.prototype).includes("length"), "Reflect.ownKeys");
+	assert(Reflect.ownKeys(new Proxy(Array.prototype, {})).includes("length"), "Proxy without ownKeys trap");
+	assert.sameValue(Reflect.ownKeys(Array.prototype).length, Object.getOwnPropertyNames(Array.prototype).length + Object.getOwnPropertySymbols(Array.prototype).length);
+	Array.prototype[2] = 1;
+	Array.prototype[0] = 1;
+	assert(compareArray(Reflect.ownKeys(Array.prototype).slice(0, 3), ["0", "2", "length"]), "Reflect.ownKeys order");
+	assert(compareArray(Object.getOwnPropertyNames(Array.prototype).slice(0, 3), ["0", "2", "length"]), "Object.getOwnPropertyNames order");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestArrayToSpliced(t *testing.T) {
 	const SCRIPT = `
 	const a = [1, 2, 3];

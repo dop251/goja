@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/dop251/goja/unistring"
@@ -529,8 +530,15 @@ func (a *templatedArrayObject) iterateStringKeys() iterNextFunc {
 }
 
 func (a *templatedArrayObject) stringKeys(all bool, keys []Value) []Value {
-	if all {
-		keys = append(keys, stringValueLength)
+	if !all {
+		return a.templatedObject.stringKeys(all, keys)
 	}
-	return a.templatedObject.stringKeys(all, keys)
+	start := len(keys)
+	keys = a.templatedObject.stringKeys(all, keys)
+	// 'length' goes after the integer index keys (see OrdinaryOwnPropertyKeys), stringKeys() has put them first.
+	return slices.Insert(keys, start+a.idxPropCount, Value(stringValueLength))
+}
+
+func (a *templatedArrayObject) keys(all bool, accum []Value) []Value {
+	return a.symbols(all, a.stringKeys(all, accum))
 }
