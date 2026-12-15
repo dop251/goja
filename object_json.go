@@ -143,6 +143,19 @@ func (o *jsonObject) getStr(name unistring.String, receiver Value) Value {
 	return nil
 }
 
+func (o *jsonObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
+	if value := o.getOwnPropStr(name); value != nil {
+		return value, true
+	}
+	if o.prototype != nil {
+		if receiver == nil {
+			receiver = o.val
+		}
+		return o.prototype.self.hasAndGetStr(name, receiver)
+	}
+	return nil, false
+}
+
 func (o *jsonObject) hasOwnPropertyStr(name unistring.String) bool {
 	_, exists := o.shape.find(name)
 	return exists

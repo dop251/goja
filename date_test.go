@@ -177,6 +177,35 @@ func TestDateSetters(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestDateLegacyMethods(t *testing.T) {
+	const SCRIPT = `
+	var d = new Date(1999, 5, 15, 12, 30);
+	assert.sameValue(d.getYear(), 99, "getYear()");
+	assert.sameValue(d.setYear(5), new Date(1905, 5, 15, 12, 30).getTime(), "setYear(5)");
+	assert.sameValue(d.getFullYear(), 1905, "two-digit year");
+	assert.sameValue(d.setYear(2024, 0), new Date(2024, 5, 15, 12, 30).getTime(), "setYear(2024, 0)");
+	assert.sameValue(d.getYear(), 124, "getYear() after 2000");
+	assert.sameValue(d.setYear(NaN), NaN, "setYear(NaN)");
+	assert.sameValue(d.getYear(), NaN, "getYear() on invalid date");
+	assert.sameValue(d.setYear(70), new Date(1970, 0).getTime(), "setYear() on invalid date");
+	assert.sameValue(Date.prototype.toGMTString, Date.prototype.toUTCString, "toGMTString");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDateToGMTString(t *testing.T) {
+	const SCRIPT = `
+	var f = Date.prototype.toUTCString;
+	assert.sameValue(Object.getPrototypeOf(f), Function.prototype, "toUTCString realm");
+	Date.prototype.toUTCString = null;
+	assert.sameValue(Date.prototype.toGMTString, f, "toGMTString");
+	`
+	// Each runtime must get its own function.
+	r1, r2 := New(), New()
+	r1.testScriptWithTestLib(SCRIPT, _undefined, t)
+	r2.testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestDateParse(t *testing.T) {
 	const SCRIPT = `
 	var zero = new Date(0);
@@ -252,6 +281,17 @@ func TestDateParse(t *testing.T) {
 
 	assert.sameValue(Date.parse(belowRange), NaN, "parse below minimum time value");
 	assert.sameValue(Date.parse(aboveRange), NaN, "parse above maximum time value");
+
+	function testISOYear(t, str) {
+		assert.sameValue(new Date(t).toISOString(), str, "toISOString " + str);
+		assert.sameValue(Date.parse(str), t, "parse " + str);
+	}
+
+	testISOYear(-62198755200000, "-000001-01-01T00:00:00.000Z");
+	testISOYear(-62167219200000, "0000-01-01T00:00:00.000Z");
+	testISOYear(253370764800000, "9999-01-01T00:00:00.000Z");
+	testISOYear(253402300800000, "+010000-01-01T00:00:00.000Z");
+	assert.sameValue(JSON.stringify(new Date(253402300800000)), '"+010000-01-01T00:00:00.000Z"', "toJSON year 10000");
 	`
 
 	l := time.Local
@@ -267,12 +307,64 @@ func TestDateParse(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestDateParseOutOfRange(t *testing.T) {
+	const SCRIPT = `
+	// A day or month of 0 (or a day above 31) must not be read as a second year.
+	[
+		"2021-05-00",
+		"2021-00-05",
+		"2021-00",
+		"2021/05/00",
+		"05/00/2021",
+		"Thu, 00 Jan 1970 00:00:00 GMT",
+		"Thu, 32 Jan 1970 00:00:00 GMT",
+		"2021 2022",
+	].forEach(function(str) {
+		assert.sameValue(Date.parse(str), NaN, str);
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDateSetMillisecondsBeforeEpoch(t *testing.T) {
+	const SCRIPT = `
+	assert.sameValue(new Date(-4).setUTCMilliseconds(2), -998, "setUTCMilliseconds() before the epoch");
+	assert.sameValue(new Date(-1).setUTCMilliseconds(0), -1000, "setUTCMilliseconds() before the epoch");
+	assert.sameValue(new Date(-765).setUTCMilliseconds(1000000), 999000, "setUTCMilliseconds() before the epoch");
+	assert.sameValue(new Date(-4).setUTCMilliseconds(-2), -1002, "setUTCMilliseconds() before the epoch");
+	assert.sameValue(new Date(4).setUTCMilliseconds(-2), -2, "setUTCMilliseconds()");
+	assert.sameValue(new Date(-4).setMilliseconds(2), -998, "setMilliseconds() before the epoch");
+	assert.sameValue(new Date(-1).setMilliseconds(0), -1000, "setMilliseconds() before the epoch");
+	assert.sameValue(new Date(-765).setMilliseconds(1000000), 999000, "setMilliseconds() before the epoch");
+	assert.sameValue(new Date(4).setMilliseconds(-2), -2, "setMilliseconds()");
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestDateMaxValues(t *testing.T) {
 	const SCRIPT = `
 	assert.sameValue((new Date(0)).setUTCMilliseconds(8.64e15), 8.64e15);
 	assert.sameValue((new Date(0)).setUTCSeconds(8640000000000), 8.64e15);
 	assert.sameValue((new Date(0)).setUTCMilliseconds(-8.64e15), -8.64e15);
 	assert.sameValue((new Date(0)).setUTCSeconds(-8640000000000), -8.64e15);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDateTimeClipOverflow(t *testing.T) {
+	const SCRIPT = `
+	// the time values for these years do not fit into int64 milliseconds
+	assert.sameValue(Date.UTC(584554049, 0, 1), NaN, "Date.UTC");
+	assert.sameValue(new Date(584554049, 0, 1).getTime(), NaN, "new Date");
+	assert.sameValue(Date.parse("Jan 1 584554049"), NaN, "Date.parse");
+	assert.sameValue(new Date(0).setUTCFullYear(584554049), NaN, "setUTCFullYear");
+	assert.sameValue(new Date(0).setFullYear(584554049), NaN, "setFullYear");
+
+	assert.sameValue(Date.UTC(275760, 8, 13), 8.64e15, "max");
+	assert.sameValue(Date.UTC(275760, 8, 13, 0, 0, 0, 1), NaN, "max + 1");
+	assert.sameValue(Date.UTC(-271821, 3, 20), -8.64e15, "min");
+	assert.sameValue(Date.UTC(-271821, 3, 19, 23, 59, 59, 999), NaN, "min - 1");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

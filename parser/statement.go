@@ -36,6 +36,8 @@ func (self *_parser) parseStatementList() (list []ast.Statement) {
 }
 
 func (self *_parser) parseStatement() ast.Statement {
+	self.enterNesting()
+	defer self.leaveNesting()
 
 	if self.token == token.EOF {
 		self.errorUnexpectedToken(self.token)
@@ -173,6 +175,11 @@ func (self *_parser) parseFunctionParameterList() *ast.ParameterList {
 			self.scope.inFuncParams = false
 		}()
 	}
+	savedInGenuineFuncParams := self.inGenuineFuncParams
+	self.inGenuineFuncParams = true
+	defer func() {
+		self.inGenuineFuncParams = savedInGenuineFuncParams
+	}()
 	for self.token != token.RIGHT_PARENTHESIS && self.token != token.EOF {
 		if self.token == token.ELLIPSIS {
 			self.next()
@@ -279,19 +286,21 @@ func (self *_parser) parseArrowFunctionBody(async bool) (ast.ConciseBody, []*ast
 	if self.token == token.LEFT_BRACE {
 		return self.parseFunctionBlock(async, async, false)
 	}
-	if async != self.scope.inAsync || async != self.scope.allowAwait {
-		inAsync := self.scope.inAsync
-		allowAwait := self.scope.allowAwait
-		self.scope.inAsync = async
-		self.scope.allowAwait = async
-		allowYield := self.scope.allowYield
-		self.scope.allowYield = false
-		defer func() {
-			self.scope.inAsync = inAsync
-			self.scope.allowAwait = allowAwait
-			self.scope.allowYield = allowYield
-		}()
-	}
+
+	inAsync := self.scope.inAsync
+	allowAwait := self.scope.allowAwait
+	allowYield := self.scope.allowYield
+	inFuncParams := self.scope.inFuncParams
+	self.scope.inAsync = async
+	self.scope.allowAwait = async
+	self.scope.allowYield = false
+	self.scope.inFuncParams = false
+	defer func() {
+		self.scope.inAsync = inAsync
+		self.scope.allowAwait = allowAwait
+		self.scope.allowYield = allowYield
+		self.scope.inFuncParams = inFuncParams
+	}()
 
 	return &ast.ExpressionBody{
 		Expression: self.parseAssignmentExpression(),
@@ -299,6 +308,8 @@ func (self *_parser) parseArrowFunctionBody(async bool) (ast.ConciseBody, []*ast
 }
 
 func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
+	self.enterNesting()
+	defer self.leaveNesting()
 	if declaration && !self.scope.allowLet && self.token == token.CLASS {
 		self.errorUnexpectedToken(token.CLASS)
 	}
@@ -355,7 +366,8 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 		var async bool
 		methodBodyStart := self.idx
 		if self.literal == "get" || self.literal == "set" {
-			if tok := self.peek(); tok != token.SEMICOLON && tok != token.LEFT_PARENTHESIS {
+			if tok := self.peek(); tok == token.LEFT_BRACKET || tok == token.STRING ||
+				tok == token.NUMBER || tok == token.PRIVATE_IDENTIFIER || token.IsId(tok) {
 				if self.literal == "get" {
 					kind = ast.PropertyKindGet
 				} else {
@@ -364,7 +376,8 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 				self.next()
 			}
 		} else if self.token == token.ASYNC {
-			if tok := self.peek(); tok != token.SEMICOLON && tok != token.LEFT_PARENTHESIS {
+			if tok := self.peek(); tok == token.LEFT_BRACKET || tok == token.STRING ||
+				tok == token.NUMBER || tok == token.PRIVATE_IDENTIFIER || tok == token.MULTIPLY || token.IsId(tok) {
 				async = true
 				kind = ast.PropertyKindMethod
 				self.next()
@@ -402,6 +415,8 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 						self.error(value.Idx0(), "Class constructor may not be an async method")
 					} else if generator {
 						self.error(value.Idx0(), "Class constructor may not be a generator")
+					} else if private {
+						self.error(value.Idx0(), "Class constructor may not be a private method")
 					}
 				} else if private {
 					self.error(value.Idx0(), "Class constructor may not be a private method")
@@ -655,6 +670,10 @@ func (self *_parser) parseFor(idx file.Idx, initializer ast.ForLoopInitializer) 
 
 func (self *_parser) parseForOrForInStatement() ast.Statement {
 	idx := self.expect(token.FOR)
+	forAwait := self.token == token.AWAIT && self.scope.inAsync
+	if forAwait {
+		self.next()
+	}
 	self.expect(token.LEFT_PARENTHESIS)
 
 	var initializer ast.ForLoopInitializer
@@ -694,7 +713,10 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 			}
 			if forIn || forOf {
 				if list[0].Initializer != nil {
-					self.error(list[0].Initializer.Idx0(), "for-in loop variable declaration may not have an initializer")
+					// for (var x = ... in ...) is allowed in non-strict code (B.3.5), strict mode is checked by the compiler
+					if _, ok := list[0].Target.(*ast.Identifier); !ok || !forIn || tok != token.VAR {
+						self.error(list[0].Initializer.Idx0(), "for-in loop variable declaration may not have an initializer")
+					}
 				}
 				if tok == token.VAR {
 					into = &ast.ForIntoVar{
@@ -724,15 +746,42 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 				}
 			}
 		} else {
-			expr := self.parseExpression()
+			var expr ast.Expression
+			letIdx := file.Idx(0)
+			if self.token == token.LET {
+				letIdx = self.idx
+			}
+			if forAwait && self.token == token.ASYNC {
+				// 'async of' is only a valid for-of head in for-await
+				if tkn, literal, _ := self.peekToken(); tkn == token.IDENTIFIER && literal == "of" {
+					expr = &ast.Identifier{Name: "async", Idx: self.idx}
+					self.next()
+				}
+			}
+			if expr == nil {
+				expr = self.parseExpression()
+			}
 			if self.token == token.IN {
 				self.next()
 				forIn = true
 			} else if self.token == token.IDENTIFIER && self.literal == "of" {
+				if letIdx != 0 {
+					self.error(letIdx, "The left-hand side of a for-of loop may not start with 'let'")
+				}
 				self.next()
 				forOf = true
 			}
 			if forIn || forOf {
+				// A parenthesized simple target, e.g. for ((a) of []) or for ((a.b) of []), is valid,
+				// but a parenthesized pattern or assignment expression is not.
+				switch expr.(type) {
+				case *ast.AssignExpression, *ast.ArrayLiteral, *ast.ObjectLiteral:
+					if self.isParenthesized(expr) {
+						self.error(idx, "Invalid left-hand side in for-in or for-of")
+						self.nextStatement()
+						return &ast.BadStatement{From: idx, To: self.idx}
+					}
+				}
 				switch e := expr.(type) {
 				case *ast.Identifier, *ast.DotExpression, *ast.PrivateDotExpression, *ast.BracketExpression, *ast.Binding:
 					// These are all acceptable
@@ -757,11 +806,16 @@ func (self *_parser) parseForOrForInStatement() ast.Statement {
 		self.scope.allowIn = allowIn
 	}
 
+	if forAwait && !forOf {
+		self.error(idx, "for await is only valid with for-of")
+	}
 	if forIn {
 		return self.parseForIn(idx, into)
 	}
 	if forOf {
-		return self.parseForOf(idx, into)
+		node := self.parseForOf(idx, into)
+		node.Await = forAwait
+		return node
 	}
 
 	self.expect(token.SEMICOLON)
@@ -851,9 +905,10 @@ func (self *_parser) parseWhileStatement() ast.Statement {
 }
 
 func (self *_parser) parseIfStatement() ast.Statement {
-	self.expect(token.IF)
+	idx := self.expect(token.IF)
 	self.expect(token.LEFT_PARENTHESIS)
 	node := &ast.IfStatement{
+		If:   idx,
 		Test: self.parseExpression(),
 	}
 	self.expect(token.RIGHT_PARENTHESIS)

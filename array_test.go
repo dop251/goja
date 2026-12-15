@@ -131,3 +131,101 @@ func BenchmarkArraySetEmpty(b *testing.B) {
 		a.self.setOwnIdx(0, valueTrue, true)
 	}
 }
+
+func TestArrayProtoUnscopables(t *testing.T) {
+	const SCRIPT = `
+	var u = Array.prototype[Symbol.unscopables];
+	assert.sameValue(Object.getPrototypeOf(u), null, "prototype");
+	assert(compareArray(Object.getOwnPropertyNames(u), [
+		"at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex",
+		"flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"
+	]), "own property names");
+
+	var at = "outer";
+	with ([]) {
+		assert.sameValue(at, "outer", "at is unscopable");
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayProtoAtLengthBeforeIndex(t *testing.T) {
+	const SCRIPT = `
+	var order = [];
+	var obj = {
+		get length() {
+			order.push("length");
+			return 2;
+		},
+		0: "a",
+		1: "b"
+	};
+	var index = {
+		valueOf: function() {
+			order.push("index");
+			return -1;
+		}
+	};
+	assert.sameValue(Array.prototype.at.call(obj, index), "b", "result");
+	assert(compareArray(order, ["length", "index"]), "order: " + order);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayNonWritableLengthSetDoesNotConvert(t *testing.T) {
+	const SCRIPT = `
+	function check(a) {
+		Object.freeze(a);
+		var calls = 0;
+		var v = { valueOf: function() { calls++; return 3; } };
+		a.length = "s";
+		assert.sameValue(a.length, 3, "sloppy invalid length");
+		a.length = v;
+		assert.sameValue(calls, 0, "valueOf calls");
+		assert.throws(TypeError, function() {
+			"use strict";
+			a.length = "s";
+		}, "strict invalid length");
+		assert.throws(TypeError, function() {
+			"use strict";
+			a.length = v;
+		}, "strict object");
+		assert.sameValue(calls, 0, "valueOf calls (strict)");
+		assert.throws(RangeError, function() {
+			Object.defineProperty(a, "length", {value: "s"});
+		}, "defineProperty still converts first");
+	}
+	check([1, 2, 3]);
+	var s = [1, 2, 3];
+	s[100000] = 1;
+	s.length = 3;
+	check(s);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestTemplatedArrayFrozenPrototypeLengthSetDoesNotConvert(t *testing.T) {
+	const SCRIPT = `
+	var proto = Array.prototype;
+	Object.freeze(proto);
+	assert.sameValue(Object.isFrozen(proto), true, "frozen");
+
+	var calls = 0;
+	var v = { valueOf: function() { calls++; return 0; } };
+
+	assert.throws(TypeError, function() {
+		"use strict";
+		proto.length = "s";
+	}, "strict invalid length");
+	assert.sameValue(calls, 0, "valueOf calls (strict invalid)");
+
+	assert.throws(TypeError, function() {
+		"use strict";
+		proto.length = v;
+	}, "strict object");
+	assert.sameValue(calls, 0, "valueOf calls (strict object)");
+
+	assert.sameValue(proto.length, 0, "length kept");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

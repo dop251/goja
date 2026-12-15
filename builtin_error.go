@@ -42,6 +42,10 @@ func (e *errorObject) addStackProp() Value {
 	return nil
 }
 
+func (e *errorObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
+	return e.hasAndGetOwnStr(name, e.getOwnPropStr(name), receiver)
+}
+
 func (e *errorObject) getStr(p unistring.String, receiver Value) Value {
 	return e.getStrWithOwnProp(e.getOwnPropStr(p), p, receiver)
 }
@@ -231,9 +235,9 @@ func (r *Runtime) createErrorPrototype(name String, ctor *Object) *Object {
 func (r *Runtime) getErrorPrototype() *Object {
 	ret := r.global.ErrorPrototype
 	if ret == nil {
-		ret = r.NewObject()
+		o := r.newBaseObject(r.global.ObjectPrototype, classObject)
+		ret = o.val
 		r.global.ErrorPrototype = ret
-		o := ret.self
 		o._putProp("message", stringEmpty, true, false, true)
 		o._putProp("name", stringError, true, false, true)
 		o._putProp("toString", r.newNativeFunc(r.error_toString, "toString", 0), true, false, true)

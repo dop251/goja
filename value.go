@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/dop251/goja/ftoa"
@@ -57,7 +58,15 @@ var (
 	reflectTypeError    = reflect.TypeOf((*error)(nil)).Elem()
 )
 
-var intCache [256]Value
+const (
+	// intCache covers values from intCacheMin to intCacheMax-1. Note, values from 0 to 255
+	// are also allocation-free without the cache (the runtime boxes them into a static array),
+	// the point of the cache is the rest of the range which is common for loop counters.
+	intCacheMin = -256
+	intCacheMax = 16384
+)
+
+var intCache [intCacheMax - intCacheMin]Value
 
 // Value represents an ECMAScript value.
 //
@@ -117,7 +126,8 @@ type valueUndefined struct {
 // Well-known Symbols can be accessed using Sym* package variables (SymIterator, etc...)
 // Symbols can be shared by multiple Runtimes.
 type Symbol struct {
-	desc String
+	desc        String
+	weakMapRefs atomic.Pointer[weakMapRefs]
 }
 
 type valueUnresolved struct {
@@ -131,12 +141,12 @@ type memberUnresolved struct {
 
 type valueProperty struct {
 	value        Value
+	getterFunc   *Object
+	setterFunc   *Object
 	writable     bool
 	configurable bool
 	enumerable   bool
 	accessor     bool
-	getterFunc   *Object
-	setterFunc   *Object
 }
 
 var (
@@ -519,7 +529,7 @@ func (p *valueProperty) get(this Value) Value {
 	}
 	call, _ := p.getterFunc.self.assertCallable()
 	return call(FunctionCall{
-		This: this,
+		This: nilSafe(this),
 	})
 }
 
@@ -530,8 +540,8 @@ func (p *valueProperty) set(this, v Value) {
 	}
 	call, _ := p.setterFunc.self.assertCallable()
 	call(FunctionCall{
-		This:      this,
-		Arguments: []Value{v},
+		This:      nilSafe(this),
+		Arguments: []Value{nilSafe(v)},
 	})
 }
 
@@ -696,7 +706,7 @@ func (f valueFloat) hash(*maphash.Hash) uint64 {
 }
 
 func (o *Object) ToInteger() int64 {
-	return o.toPrimitiveNumber().ToNumber().ToInteger()
+	return toNumberValue(o.toPrimitiveNumber()).ToInteger()
 }
 
 func (o *Object) toString() String {
@@ -708,7 +718,7 @@ func (o *Object) string() unistring.String {
 }
 
 func (o *Object) ToString() Value {
-	return o.toPrimitiveString().ToString()
+	return toStringValue(o.toPrimitiveString())
 }
 
 func (o *Object) String() string {
@@ -728,7 +738,7 @@ func (o *Object) ToObject(*Runtime) *Object {
 }
 
 func (o *Object) ToNumber() Value {
-	return o.toPrimitiveNumber().ToNumber()
+	return toNumberValue(o.toPrimitiveNumber())
 }
 
 func (o *Object) SameAs(other Value) bool {
@@ -782,6 +792,8 @@ func (o *Object) baseObject(*Runtime) *Object {
 // For a DynamicObject or a DynamicArray, returns the underlying handler.
 //
 // For typed arrays it returns a slice of the corresponding type backed by the original data (i.e. it does not copy).
+// As Go has no float16 type, a Float16Array is exported as []uint16 holding the raw IEEE 754 binary16 bits
+// of its elements. Use Float16ToFloat64 and Float64ToFloat16 to convert them.
 //
 // For an untyped array, returns its items exported into a newly created []interface{}.
 //
@@ -805,6 +817,13 @@ func (o *Object) hash(*maphash.Hash) uint64 {
 // This method will panic with an *Exception if a JavaScript exception is thrown in the process. Use Runtime.Try to catch these.
 func (o *Object) Get(name string) Value {
 	return o.self.getStr(unistring.NewFromString(name), nil)
+}
+
+// GetIdx returns an object's property by a numeric key. This is mostly useful if the object is an Array to avoid
+// converting the index into a string.
+// This method will panic with an *Exception if a JavaScript exception is thrown in the process. Use Runtime.Try to catch these.
+func (o *Object) GetIdx(idx int64) Value {
+	return o.self.getIdx(valueInt(idx), nil)
 }
 
 // GetSymbol returns the value of a symbol property. Use one of the Sym* values for well-known
@@ -1133,6 +1152,18 @@ func (s *Symbol) hash(*maphash.Hash) uint64 {
 	return uint64(uintptr(unsafe.Pointer(s)))
 }
 
+func (s *Symbol) getWeakMapRefs(create bool) *weakMapRefs {
+	refs := s.weakMapRefs.Load()
+	if refs == nil && create {
+		// Symbols may be shared between Runtimes running concurrently
+		refs = newWeakMapRefs()
+		if !s.weakMapRefs.CompareAndSwap(nil, refs) {
+			refs = s.weakMapRefs.Load()
+		}
+	}
+	return refs
+}
+
 func exportValue(v Value, ctx *objectExportCtx) interface{} {
 	if obj, ok := v.(*Object); ok {
 		return obj.self.export(ctx)
@@ -1190,7 +1221,7 @@ func typeErrorResult(throw bool, args ...interface{}) {
 }
 
 func init() {
-	for i := 0; i < 256; i++ {
-		intCache[i] = valueInt(i - 256)
+	for i := range intCache {
+		intCache[i] = valueInt(int64(i) + int64(intCacheMin))
 	}
 }

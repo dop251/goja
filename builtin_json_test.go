@@ -85,6 +85,36 @@ func TestJSONParseReviver(t *testing.T) {
 	testScript(SCRIPT, intToValue(10), t)
 }
 
+func TestJSONParseNumberOverflow(t *testing.T) {
+	const SCRIPT = `
+	JSON.parse('1e400') === Infinity &&
+	JSON.parse('-1e400') === -Infinity &&
+	JSON.parse('[1e309, -1e309]').join() === 'Infinity,-Infinity' &&
+	JSON.parse('{"a": 123e999}').a === Infinity &&
+	JSON.parse('1e-400') === 0 &&
+	Object.is(JSON.parse('-0'), -0) &&
+	Object.is(JSON.parse('-1e-400'), -0) &&
+	JSON.parse('123456789012345678901234567890') === 123456789012345678901234567890 &&
+	JSON.parse('[0.1, 1E2, -5e-1]').join() === '0.1,100,-0.5'
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
+func TestJSONStringifyIndentAfterEmpty(t *testing.T) {
+	const SCRIPT = `
+	JSON.stringify({a: [], b: 1}, null, 2) === '{\n  "a": [],\n  "b": 1\n}' &&
+	JSON.stringify({a: {}, b: 1}, null, 2) === '{\n  "a": {},\n  "b": 1\n}' &&
+	JSON.stringify({a: {b: {}}, c: 1}, null, 2) === '{\n  "a": {\n    "b": {}\n  },\n  "c": 1\n}' &&
+	JSON.stringify({a: [], b: {c: 1}}, null, 2) === '{\n  "a": [],\n  "b": {\n    "c": 1\n  }\n}' &&
+	JSON.stringify({a: {}, b: [1]}, null, 2) === '{\n  "a": {},\n  "b": [\n    1\n  ]\n}' &&
+	JSON.stringify({a: {b: {}}, c: {d: 1}}, null, 2) === '{\n  "a": {\n    "b": {}\n  },\n  "c": {\n    "d": 1\n  }\n}' &&
+	JSON.stringify([[], 1, {}, 2], null, 2) === '[\n  [],\n  1,\n  {},\n  2\n]'
+	`
+
+	testScript(SCRIPT, valueTrue, t)
+}
+
 func TestQuoteMalformedSurrogatePair(t *testing.T) {
 	testScript(`JSON.stringify("\uD800")`, asciiString(`"\ud800"`), t)
 }
@@ -335,6 +365,12 @@ func TestJSONParsedObjectMutationSemantics(t *testing.T) {
 
 	let spaced = JSON.stringify({a: {}, b: {c: 1}}, null, 2);
 	assert(spaced === '{\n  "a": {},\n  "b": {\n    "c": 1\n  }\n}', "empty object indentation");
+
+	let scoped = JSON.parse('{"a": 42}');
+	with (scoped) {
+		assert(a === 42, "with own property lookup");
+		assert(toString === Object.prototype.toString, "with inherited property lookup");
+	}
 	`
 	testScript(script, _undefined, t)
 }

@@ -17,9 +17,9 @@ type arrayIterObject struct {
 	kind    iterationKind
 }
 
-func (ai *arrayIterObject) next() Value {
+func (ai *arrayIterObject) nextResult(_ Value) (Value, bool) {
 	if ai.obj == nil {
-		return ai.val.runtime.createIterResultObject(_undefined, true)
+		return _undefined, false
 	}
 	if ta, ok := ai.obj.self.(*typedArrayObject); ok {
 		ta.viewedArrayBuf.ensureNotDetached(true)
@@ -28,12 +28,12 @@ func (ai *arrayIterObject) next() Value {
 	index := ai.nextIdx
 	if index >= l {
 		ai.obj = nil
-		return ai.val.runtime.createIterResultObject(_undefined, true)
+		return _undefined, false
 	}
 	ai.nextIdx++
 	idxVal := valueInt(index)
 	if ai.kind == iterationKindKey {
-		return ai.val.runtime.createIterResultObject(idxVal, false)
+		return idxVal, true
 	}
 	elementValue := nilSafe(ai.obj.self.getIdx(idxVal, nil))
 	var result Value
@@ -42,7 +42,12 @@ func (ai *arrayIterObject) next() Value {
 	} else {
 		result = ai.val.runtime.newArrayValues([]Value{idxVal, elementValue})
 	}
-	return ai.val.runtime.createIterResultObject(result, false)
+	return result, true
+}
+
+func (ai *arrayIterObject) next() Value {
+	value, valid := ai.nextResult(nil)
+	return ai.val.runtime.createIterResultObject(value, !valid)
 }
 
 func (r *Runtime) createArrayIterator(iterObj *Object, kind iterationKind) Value {
@@ -64,18 +69,18 @@ func (r *Runtime) createArrayIterator(iterObj *Object, kind iterationKind) Value
 
 type arrayObject struct {
 	baseObject
-	values         []Value
+	values []Value
+	// cache of length to avoid boxing
+	lenValue       Value
+	objCount       uint32
+	propValueCount uint32
 	length         uint32
-	objCount       int
-	propValueCount int
-	lengthProp     valueProperty
+	lenWritable    bool
 }
 
 func (a *arrayObject) init() {
 	a.baseObject.init()
-	a.lengthProp.writable = true
-
-	a._put("length", &a.lengthProp)
+	a.lenWritable = true
 }
 
 func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
@@ -108,7 +113,7 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 			a.values = a.values[:l]
 		}
 	}
-	a.length = l
+	a.length, a.lenValue = l, nil
 	if !ret {
 		a.val.runtime.typeErrorResult(throw, "Cannot redefine property: length")
 	}
@@ -119,7 +124,7 @@ func (a *arrayObject) setLengthInt(l uint32, throw bool) bool {
 	if l == a.length {
 		return true
 	}
-	if !a.lengthProp.writable {
+	if !a.lenWritable {
 		a.val.runtime.typeErrorResult(throw, "length is not writable")
 		return false
 	}
@@ -127,7 +132,7 @@ func (a *arrayObject) setLengthInt(l uint32, throw bool) bool {
 }
 
 func (a *arrayObject) setLength(v uint32, throw bool) bool {
-	if !a.lengthProp.writable {
+	if !a.lenWritable {
 		a.val.runtime.typeErrorResult(throw, "length is not writable")
 		return false
 	}
@@ -194,13 +199,34 @@ func (a *arrayObject) swap(i int, j int) {
 	a.values[i], a.values[j] = a.values[j], a.values[i]
 }
 
+func (a *arrayObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
+	if name == "length" {
+		if a.lenValue == nil {
+			a.lenValue = intToValue(int64(a.length))
+		}
+		return a.lenValue, true
+	}
+	return a.hasAndGetOwnStr(name, a.getOwnPropStr(name), receiver)
+}
+
 func (a *arrayObject) getStr(name unistring.String, receiver Value) Value {
+	if name == "length" {
+		if a.lenValue == nil {
+			a.lenValue = intToValue(int64(a.length))
+		}
+		return a.lenValue
+	}
 	return a.getStrWithOwnProp(a.getOwnPropStr(name), name, receiver)
 }
 
 func (a *arrayObject) getLengthProp() *valueProperty {
-	a.lengthProp.value = intToValue(int64(a.length))
-	return &a.lengthProp
+	if a.lenValue == nil {
+		a.lenValue = intToValue(int64(a.length))
+	}
+	return &valueProperty{
+		value:    a.lenValue,
+		writable: a.lenWritable,
+	}
 }
 
 func (a *arrayObject) setOwnIdx(idx valueInt, val Value, throw bool) bool {
@@ -261,6 +287,11 @@ func (a *arrayObject) setOwnStr(name unistring.String, val Value, throw bool) bo
 		return a._setOwnIdx(idx, val, throw)
 	} else {
 		if name == "length" {
+			if !a.lenWritable {
+				// OrdinarySetWithOwnDescriptor: a non-writable data property fails before any conversion.
+				a.val.runtime.typeErrorResult(throw, "length is not writable")
+				return false
+			}
 			return a.setLength(a.val.runtime.toLengthUint32(val), throw)
 		} else {
 			return a.baseObject.setOwnStr(name, val, throw)
@@ -292,7 +323,7 @@ func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 		}
 	}
 
-	return i.a.baseObject.iterateStringKeys()()
+	return propIterItem{name: stringValueLength, enumerable: _ENUM_FALSE}, i.a.baseObject.iterateStringKeys()
 }
 
 func (a *arrayObject) iterateStringKeys() iterNextFunc {
@@ -314,15 +345,20 @@ func (a *arrayObject) stringKeys(all bool, accum []Value) []Value {
 			accum = append(accum, asciiString(name))
 		}
 	}
+	if all {
+		accum = append(accum, stringValueLength)
+	}
 	return a.baseObject.stringKeys(all, accum)
 }
 
 func (a *arrayObject) hasOwnPropertyStr(name unistring.String) bool {
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
 		return idx < uint32(len(a.values)) && a.values[idx] != nil
-	} else {
-		return a.baseObject.hasOwnPropertyStr(name)
 	}
+	if name == "length" {
+		return true
+	}
+	return a.baseObject.hasOwnPropertyStr(name)
 }
 
 func (a *arrayObject) hasOwnPropertyIdx(idx valueInt) bool {
@@ -350,17 +386,16 @@ func (a *arrayObject) expand(idx uint32) bool {
 		if targetLen < uint32(cap(a.values)) {
 			a.values = a.values[:targetLen]
 		} else {
-			if idx > 4096 && (a.objCount == 0 || idx/uint32(a.objCount) > 10) {
+			if idx > 4096 && (a.objCount == 0 || idx/a.objCount > 10) {
 				//log.Println("Switching standard->sparse")
 				sa := &sparseArrayObject{
 					baseObject:     a.baseObject,
 					length:         a.length,
+					lenWritable:    a.lenWritable,
 					propValueCount: a.propValueCount,
 				}
 				sa.setValues(a.values, a.objCount+1)
 				sa.val.self = sa
-				sa.lengthProp.writable = a.lengthProp.writable
-				sa._put("length", &sa.lengthProp)
 				return false
 			} else {
 				if bits.UintSize == 32 {
@@ -378,31 +413,27 @@ func (a *arrayObject) expand(idx uint32) bool {
 	return true
 }
 
-func (r *Runtime) defineArrayLength(prop *valueProperty, descr PropertyDescriptor, setter func(uint32, bool) bool, throw bool) bool {
+func (r *Runtime) defineArrayLength(oldLen uint32, writable *bool, descr PropertyDescriptor, setter func(uint32, bool) bool, throw bool) bool {
 	var newLen uint32
 	ret := true
 	if descr.Value != nil {
 		newLen = r.toLengthUint32(descr.Value)
 	}
-
 	if descr.Configurable == FLAG_TRUE || descr.Enumerable == FLAG_TRUE || descr.Getter != nil || descr.Setter != nil {
 		ret = false
 		goto Reject
 	}
-
 	if descr.Value != nil {
-		oldLen := uint32(prop.value.ToInteger())
 		if oldLen != newLen {
 			ret = setter(newLen, false)
 		}
 	} else {
 		ret = true
 	}
-
 	if descr.Writable != FLAG_NOT_SET {
 		w := descr.Writable.Bool()
-		if prop.writable {
-			prop.writable = w
+		if *writable {
+			*writable = w
 		} else {
 			if w {
 				ret = false
@@ -424,7 +455,7 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 	if idx < uint32(len(a.values)) {
 		existing = a.values[idx]
 	}
-	prop, ok := a.baseObject._defineOwnProperty(unistring.String(strconv.FormatUint(uint64(idx), 10)), existing, desc, throw)
+	prop, ok := a.baseObject._defineOwnProperty("", func() unistring.String { return unistring.String(strconv.FormatUint(uint64(idx), 10)) }, existing, desc, throw)
 	if ok {
 		if idx >= a.length {
 			if !a.setLengthInt(idx+1, throw) {
@@ -449,7 +480,7 @@ func (a *arrayObject) defineOwnPropertyStr(name unistring.String, descr Property
 		return a._defineIdxProperty(idx, descr, throw)
 	}
 	if name == "length" {
-		return a.val.runtime.defineArrayLength(a.getLengthProp(), descr, a.setLength, throw)
+		return a.val.runtime.defineArrayLength(a.length, &a.lenWritable, descr, a.setLength, throw)
 	}
 	return a.baseObject.defineOwnPropertyStr(name, descr, throw)
 }
@@ -481,6 +512,9 @@ func (a *arrayObject) _deleteIdxProp(idx uint32, throw bool) bool {
 func (a *arrayObject) deleteStr(name unistring.String, throw bool) bool {
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
 		return a._deleteIdxProp(idx, throw)
+	}
+	if name == "length" {
+		return false
 	}
 	return a.baseObject.deleteStr(name, throw)
 }
@@ -521,7 +555,12 @@ func (a *arrayObject) exportType() reflect.Type {
 
 func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, ctx *objectExportCtx) error {
 	r := a.val.runtime
-	if iter := a.getSym(SymIterator, nil); iter == r.getArrayValues() || iter == nil {
+	ir, err := r.getOptionalIterator(a.val, nil)
+	if err != nil {
+		return err
+	}
+
+	if (ir == nil || ir.nextRes != nil) && a.propValueCount == 0 && a.length == uint32(len(a.values)) && uint32(a.objCount) == a.length {
 		l := toIntStrict(int64(a.length))
 		if typ.Kind() == reflect.Array {
 			if dst.Len() != l {
@@ -531,7 +570,7 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 			dst.Set(reflect.MakeSlice(typ, l, l))
 		}
 		ctx.putTyped(a.val, typ, dst.Interface())
-		for i := 0; i < l; i++ {
+		for i := range l {
 			if i >= len(a.values) {
 				break
 			}
@@ -546,15 +585,15 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 		}
 		return nil
 	}
-	return a.baseObject.exportToArrayOrSlice(dst, typ, ctx)
+	return exportToArrayOrSliceWithIterator(ir, a.val, dst, typ, ctx)
 }
 
-func (a *arrayObject) setValuesFromSparse(items []sparseArrayItem, newMaxIdx int) {
+func (a *arrayObject) setValuesFromSparse(items []sparseArrayItem, newMaxIdx uint32) {
 	a.values = make([]Value, newMaxIdx+1)
 	for _, item := range items {
 		a.values[item.idx] = item.value
 	}
-	a.objCount = len(items)
+	a.objCount = uint32(len(items))
 }
 
 func toIdx(v valueInt) uint32 {

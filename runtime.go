@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"hash/maphash"
+	"iter"
 	"math"
 	"math/big"
 	"math/bits"
@@ -77,6 +78,7 @@ type global struct {
 	Int16Array        *Object
 	Uint32Array       *Object
 	Int32Array        *Object
+	Float16Array      *Object
 	Float32Array      *Object
 	Float64Array      *Object
 	BigInt64Array     *Object
@@ -124,7 +126,10 @@ type global struct {
 
 	AsyncFunctionPrototype *Object
 
+	Iterator                      *Object
 	IteratorPrototype             *Object
+	IteratorHelperPrototype       *Object
+	WrapForValidIteratorPrototype *Object
 	ArrayIteratorPrototype        *Object
 	MapIteratorPrototype          *Object
 	SetIteratorPrototype          *Object
@@ -144,12 +149,13 @@ type global struct {
 	mapAdder      *Object
 	setAdder      *Object
 	setHas        *Object
-	setValues     *Object
 	arrayValues   *Object
 	arrayToString *Object
 
 	stringproto_trimEnd   *Object
 	stringproto_trimStart *Object
+
+	dateproto_toUTCString *Object
 
 	parseFloat, parseInt *Object
 
@@ -187,6 +193,8 @@ type Runtime struct {
 	now             Now
 	_collator       *collate.Collator
 	parserOptions   []parser.Option
+
+	rootClass *tinyClass
 
 	symbolRegistry map[unistring.String]*Symbol
 
@@ -431,6 +439,7 @@ func (r *Runtime) createIterProto(val *Object) objectImpl {
 	o := newBaseObjectObj(val, r.global.ObjectPrototype, classObject)
 
 	o._putSym(SymIterator, valueProp(r.newNativeFunc(r.returnThis, "[Symbol.iterator]", 0), true, false, true))
+	r.addIteratorHelpers(o)
 	return o
 }
 
@@ -453,6 +462,12 @@ func (r *Runtime) init() {
 
 	r.globalObject = &Object{runtime: r}
 	r.newTemplatedObject(getGlobalObjectTemplate(), r.globalObject)
+
+	rootClassKeys := make([]unistring.String, 0)
+	r.rootClass = &tinyClass{
+		keys:       &rootClassKeys,
+		extensible: true,
+	}
 
 	r.vm = &vm{
 		r: r,
@@ -513,6 +528,18 @@ func (r *Runtime) newBaseObject(proto *Object, class string) (o *baseObject) {
 	return newBaseObjectObj(v, proto, class)
 }
 
+func (r *Runtime) newTinyObject(proto *Object) (o *tinyObject) {
+	stats.incTinyObjectCreates()
+	v := &Object{runtime: r}
+	o = &tinyObject{
+		class:     r.rootClass,
+		prototype: proto,
+		val:       v,
+	}
+	v.self = o
+	return
+}
+
 func (r *Runtime) newGuardedObject(proto *Object, class string) (o *guardedObject) {
 	v := &Object{runtime: r}
 	o = newGuardedObj(proto, class)
@@ -522,13 +549,17 @@ func (r *Runtime) newGuardedObject(proto *Object, class string) (o *guardedObjec
 	return
 }
 
-func (r *Runtime) NewObject() (v *Object) {
+func (r *Runtime) newBaseObjectVal() *Object {
 	return r.newBaseObject(r.global.ObjectPrototype, classObject).val
+}
+
+func (r *Runtime) NewObject() (v *Object) {
+	return r.newTinyObject(r.global.ObjectPrototype).val
 }
 
 // CreateObject creates an object with given prototype. Equivalent of Object.create(proto).
 func (r *Runtime) CreateObject(proto *Object) *Object {
-	return r.newBaseObject(proto, classObject).val
+	return r.newTinyObject(proto).val
 }
 
 func (r *Runtime) NewArray(items ...interface{}) *Object {
@@ -671,7 +702,7 @@ func (r *Runtime) newNativeConstructor(call func(ConstructorCall) *Object, name 
 		},
 	}
 
-	f.f = func(c FunctionCall) Value {
+	f.callFn = func(c FunctionCall) Value {
 		thisObj, _ := c.This.(*Object)
 		if thisObj != nil {
 			res := call(ConstructorCall{
@@ -686,14 +717,14 @@ func (r *Runtime) newNativeConstructor(call func(ConstructorCall) *Object, name 
 		return f.defaultConstruct(call, c.Arguments, nil)
 	}
 
-	f.construct = func(args []Value, newTarget *Object) *Object {
+	f.constructFn = func(args []Value, newTarget *Object) *Object {
 		return f.defaultConstruct(call, args, newTarget)
 	}
 
 	v.self = f
 	f.init(name, intToValue(length))
 
-	proto := r.NewObject()
+	proto := r.newBaseObjectVal()
 	proto.self._putProp("constructor", v, true, false, true)
 	f._putProp("prototype", proto, true, false, false)
 
@@ -725,9 +756,9 @@ func (r *Runtime) newNativeFuncAndConstruct(v *Object, call func(call FunctionCa
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn:      call,
+			constructFn: ctor,
 		},
-		f:         call,
-		construct: ctor,
 	}
 	v.self = f
 	f.init(name, l)
@@ -749,11 +780,33 @@ func (r *Runtime) newNativeFunc(call func(FunctionCall) Value, name unistring.St
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn: call,
 		},
-		f: call,
 	}
 	v.self = f
 	f.init(name, intToValue(int64(length)))
+	return v
+}
+
+func (r *Runtime) newIteratorNextFunc(call func(FunctionCall) Value, length int64, getNextResult func(*Object) func(Value) (Value, bool)) *Object {
+	v := &Object{runtime: r}
+
+	f := &iteratorNextFunction{
+		nativeFuncObject: nativeFuncObject{
+			baseFuncObject: baseFuncObject{
+				baseObject: baseObject{
+					class:      classFunction,
+					val:        v,
+					extensible: true,
+					prototype:  r.getFunctionPrototype(),
+				},
+				callFn: call,
+			},
+		},
+		getNextResult: getNextResult,
+	}
+	v.self = f
+	f.init("next", intToValue(length))
 	return v
 }
 
@@ -770,14 +823,17 @@ func (r *Runtime) newWrappedFunc(value reflect.Value) *Object {
 					extensible: true,
 					prototype:  r.getFunctionPrototype(),
 				},
+				callFn: r.wrapReflectFunc(value),
 			},
-			f: r.wrapReflectFunc(value),
 		},
 		wrapped: value,
 	}
 	v.self = f
 	name := unistring.NewFromString(runtime.FuncForPC(value.Pointer()).Name())
 	f.init(name, intToValue(int64(value.Type().NumIn())))
+	if iter := r.getGoFuncIterator(value); iter != nil {
+		f._putSym(SymIterator, valueProp(r.newNativeFunc(iter, "[Symbol.iterator]", 0), true, false, true))
+	}
 	return v
 }
 
@@ -790,9 +846,9 @@ func (r *Runtime) newNativeFuncConstructObj(v *Object, construct func(args []Val
 				extensible: true,
 				prototype:  r.getFunctionPrototype(),
 			},
+			callFn:      r.constructToCall(construct, proto),
+			constructFn: r.wrapNativeConstruct(construct, v, proto),
 		},
-		f:         r.constructToCall(construct, proto),
-		construct: r.wrapNativeConstruct(construct, v, proto),
 	}
 
 	f.init(name, intToValue(int64(length)))
@@ -813,8 +869,8 @@ func (r *Runtime) newNativeFuncConstructProto(v *Object, construct func(args []V
 	f.extensible = true
 	v.self = f
 	f.prototype = proto
-	f.f = r.constructToCall(construct, prototype)
-	f.construct = r.wrapNativeConstruct(construct, v, prototype)
+	f.callFn = r.constructToCall(construct, prototype)
+	f.constructFn = r.wrapNativeConstruct(construct, v, prototype)
 	f.init(name, intToValue(length))
 	if prototype != nil {
 		f._putProp("prototype", prototype, false, false, false)
@@ -842,13 +898,13 @@ func (r *Runtime) builtin_Number(call FunctionCall) Value {
 		case *Object:
 			primValue := t.toPrimitiveNumber()
 			if bigint, ok := primValue.(*valueBigInt); ok {
-				return intToValue((*big.Int)(bigint).Int64())
+				return bigint.numberValue()
 			}
-			return primValue.ToNumber()
+			return toNumberValue(primValue)
 		case *valueBigInt:
-			return intToValue((*big.Int)(t).Int64())
+			return t.numberValue()
 		default:
-			return t.ToNumber()
+			return toNumberValue(t)
 		}
 	} else {
 		return valueInt(0)
@@ -862,14 +918,14 @@ func (r *Runtime) builtin_newNumber(args []Value, proto *Object) *Object {
 		case *Object:
 			primValue := t.toPrimitiveNumber()
 			if bigint, ok := primValue.(*valueBigInt); ok {
-				v = intToValue((*big.Int)(bigint).Int64())
+				v = bigint.numberValue()
 			} else {
-				v = primValue.ToNumber()
+				v = toNumberValue(primValue)
 			}
 		case *valueBigInt:
-			v = intToValue((*big.Int)(t).Int64())
+			v = t.numberValue()
 		default:
-			v = t.ToNumber()
+			v = toNumberValue(t)
 		}
 	} else {
 		v = intToValue(0)
@@ -904,7 +960,7 @@ func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 }
 
 func (r *Runtime) builtin_new(construct *Object, args []Value) *Object {
-	return r.toConstructor(construct)(args, construct)
+	return r.toConstructor(construct)(nilSafeArgs(args), construct)
 }
 
 func (r *Runtime) builtin_thrower(call FunctionCall) Value {
@@ -1009,7 +1065,7 @@ func (r *Runtime) checkObjectCoercible(v Value) {
 }
 
 func toInt8(v Value) int8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int8(i)
 	}
@@ -1024,7 +1080,7 @@ func toInt8(v Value) int8 {
 }
 
 func toUint8(v Value) uint8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint8(i)
 	}
@@ -1039,7 +1095,7 @@ func toUint8(v Value) uint8 {
 }
 
 func toUint8Clamp(v Value) uint8 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		if i < 0 {
 			return 0
@@ -1078,7 +1134,7 @@ func toUint8Clamp(v Value) uint8 {
 }
 
 func toInt16(v Value) int16 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int16(i)
 	}
@@ -1092,53 +1148,65 @@ func toInt16(v Value) int16 {
 	return 0
 }
 
+// floatToUint32 implements ECMAScript ToUint32 for float64 values.
+func floatToUint32(f float64) uint32 {
+	b := math.Float64bits(f)
+	exp := int(b>>52&0x7ff) - 1075 // value = mant * 2^exp
+	mant := b&(1<<52-1) | 1<<52
+
+	var r uint64
+	switch {
+	case exp >= 32: // multiple of 2^32; also Inf/NaN (exp = 972)
+		r = 0
+	case exp >= 0:
+		r = mant << uint(exp) // high bits wrap away, low 32 are exact
+	default:
+		r = mant >> uint(-exp) // truncates toward zero; Go gives 0 for shifts >= 64
+	}
+	if int64(b) < 0 {
+		r = -r
+	}
+	return uint32(r)
+}
+
 func toUint16(v Value) uint16 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint16(i)
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return uint16(int64(f))
-		}
+		return uint16(floatToUint32(float64(f)))
 	}
 	return 0
 }
 
 func toInt32(v Value) int32 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int32(i)
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int32(int64(f))
-		}
+		return int32(floatToUint32(float64(f)))
 	}
 	return 0
 }
 
 func toUint32(v Value) uint32 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint32(i)
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return uint32(int64(f))
-		}
+		return floatToUint32(float64(f))
 	}
 	return 0
 }
 
 func toInt64(v Value) int64 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int64(i)
 	}
@@ -1153,7 +1221,7 @@ func toInt64(v Value) int64 {
 }
 
 func toUint64(v Value) uint64 {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint64(i)
 	}
@@ -1168,7 +1236,7 @@ func toUint64(v Value) uint64 {
 }
 
 func toInt(v Value) int {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return int(i)
 	}
@@ -1183,7 +1251,7 @@ func toInt(v Value) int {
 }
 
 func toUint(v Value) uint {
-	v = v.ToNumber()
+	v = toNumberValue(v)
 	if i, ok := v.(valueInt); ok {
 		return uint(i)
 	}
@@ -1195,6 +1263,10 @@ func toUint(v Value) uint {
 		}
 	}
 	return 0
+}
+
+func toFloat16Bits(v Value) uint16 {
+	return Float64ToFloat16(v.ToFloat())
 }
 
 func toFloat32(v Value) float32 {
@@ -1235,7 +1307,7 @@ repeat:
 	default:
 		// Legacy behaviour as specified in https://tc39.es/ecma262/#sec-arraysetlength (see the note)
 		n2 := toUint32(v)
-		n1 := v.ToNumber()
+		n1 := toNumberValue(v)
 		if f, ok := n1.(valueFloat); ok {
 			f := float64(f)
 			if f != 0 || !math.Signbit(f) {
@@ -1263,6 +1335,45 @@ func toIntStrict(i int64) int {
 	return int(i)
 }
 
+func safeMul(left, right int) int {
+	res := left * right
+	// check for overflow
+	if left == 0 || right == 0 || res/left == right {
+		return res
+	}
+	panic(rangeError("Integer overflow"))
+}
+
+// safeMul32 is like safeMul, but only checks for overflow on 32-bit platforms.
+// The operands used by the TypedArray and DataView code are bounded by the
+// ECMAScript index range, which fits into an int on 64-bit platforms, so the
+// check is a no-op there.
+func safeMul32(left, right int) int {
+	if bits.UintSize == 32 {
+		return safeMul(left, right)
+	}
+	return left * right
+}
+
+// safeAdd32 is like safeMul32, but for addition. See safeMul32.
+func safeAdd32(left, right int) int {
+	if bits.UintSize == 32 {
+		res := left + right
+		if (right > 0 && res < left) || (right < 0 && res > left) {
+			panic(rangeError("Integer overflow"))
+		}
+		return res
+	}
+	return left + right
+}
+
+func toStringLen(n int) int {
+	if n < 0 {
+		panic(rangeError("Invalid string length"))
+	}
+	return n
+}
+
 func toIntClamp(i int64) int {
 	if bits.UintSize == 32 {
 		if i > math.MaxInt32 {
@@ -1276,12 +1387,19 @@ func toIntClamp(i int64) int {
 }
 
 func (r *Runtime) toIndex(v Value) int {
+	num := r.toIndex64(v)
+	if bits.UintSize == 32 && num >= math.MaxInt32 {
+		panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
+	}
+	return int(num)
+}
+
+// toIndex64 is the same as toIndex, but returns int64 so that the full
+// ECMAScript index range (up to 2^53-1) can be represented on 32-bit platforms.
+func (r *Runtime) toIndex64(v Value) int64 {
 	num := v.ToInteger()
 	if num >= 0 && num < maxInt {
-		if bits.UintSize == 32 && num >= math.MaxInt32 {
-			panic(r.newErrorf(r.getRangeError(), "Index %s overflows int", v.String()))
-		}
-		return int(num)
+		return num
 	}
 	panic(r.newErrorf(r.getRangeError(), "Invalid index %s", v.String()))
 }
@@ -1339,12 +1457,16 @@ func MustCompile(name, src string, strict bool) *Program {
 func Parse(name, src string, options ...parser.Option) (prg *js_ast.Program, err error) {
 	prg, err1 := parser.ParseFile(nil, name, src, 0, options...)
 	if err1 != nil {
-		// FIXME offset
-		err = &CompilerSyntaxError{
-			CompilerError: CompilerError{
-				Message: err1.Error(),
-			},
+		e := &CompilerSyntaxError{}
+		var list parser.ErrorList
+		if errors.As(err1, &list) && len(list) > 0 {
+			e.Message = list[0].Message
+			e.File = list[0].File
+			e.Offset = list[0].Offset
+		} else {
+			e.Message = err1.Error()
 		}
+		err = e
 	}
 	return
 }
@@ -1643,7 +1765,17 @@ invalid characters).
 
 # Nil
 
-Nil is converted to null.
+Nil is converted to null. This includes nil pointers, nil interfaces, nil slices, and nil functions. Note that they lose
+their type as a result and exported as plain nil interface (nil type and nil value).
+
+# Pointers
+
+Pointers are de-referenced and the referenced object dictates the shape of the Value. The Value keeps referring to the
+same object, so any changes made to it will be reflected. If the referenced value is a nil map without methods, setting
+a property creates a map. Same applies to slices.
+
+Note, the indirection only goes one level, i.e. a pointer to a pointer becomes a generic empty Object. As with any
+Object wrapper it can have Symbol properties, but no string or index properties. It exports to the original pointer value.
 
 # Functions
 
@@ -1699,6 +1831,13 @@ Functions with multiple return values return an Array. If the last return value 
 converted into a JS exception. If the error is *Exception, it is thrown as is, otherwise it's wrapped in a GoEerror.
 Note that if there are exactly two return values and the last is an `error`, the function returns the first value as is,
 not an Array.
+
+Iterator functions (https://pkg.go.dev/iter) have Symbol.iterator property and therefore can be iterated over using
+for-of loops. Both single-value and 2-value iterators are supported. In case of 2-value iterators the yielded value
+is a 2-element array, unless the second value's type is `error`. If the second value is error, and the iterator yields
+a non-nil value for it, it is thrown as an exception (and iteration stops), otherwise a single value is yielded.
+
+See ExampleRuntime_ToValue_seq, ExampleRuntime_ToValue_seq2 and ExampleRuntime_ToValue_seq2err.
 
 # Structs
 
@@ -1905,7 +2044,7 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 	}
 
 	value := origValue
-	for value.Kind() == reflect.Ptr {
+	if value.Kind() == reflect.Pointer {
 		value = value.Elem()
 	}
 
@@ -1915,6 +2054,9 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 
 	switch value.Kind() {
 	case reflect.Map:
+		if value.IsNil() && !value.CanSet() {
+			return _null
+		}
 		if value.Type().NumMethod() == 0 {
 			switch value.Type().Key().Kind() {
 			case reflect.String, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -1952,6 +2094,9 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 		obj.self = a
 		return obj
 	case reflect.Slice:
+		if value.IsNil() && !value.CanSet() {
+			return _null
+		}
 		obj := &Object{runtime: r}
 		a := &objectGoSliceReflect{
 			objectGoArrayReflect: objectGoArrayReflect{
@@ -1968,6 +2113,9 @@ func (r *Runtime) toValue(i interface{}, origValue reflect.Value) Value {
 		obj.self = a
 		return obj
 	case reflect.Func:
+		if value.IsNil() {
+			return _null
+		}
 		return r.newWrappedFunc(value)
 	}
 
@@ -2421,7 +2569,7 @@ func (r *Runtime) Set(name string, value interface{}) error {
 // This method will panic with an *Exception if a JavaScript exception is thrown in the process. Use Runtime.Try to catch these.
 func (r *Runtime) Get(name string) Value {
 	n := unistring.NewFromString(name)
-	if v, exists := r.global.stash.getByName(n); exists {
+	if v, exists := r.global.stash.getByName(n, false); exists {
 		return v
 	} else {
 		return r.globalObject.self.getStr(n, nil)
@@ -2473,8 +2621,8 @@ func AssertFunction(v Value) (Callable, bool) {
 			return func(this Value, args ...Value) (ret Value, err error) {
 				err = obj.runtime.runWrapped(func() {
 					ret = f(FunctionCall{
-						This:      this,
-						Arguments: args,
+						This:      nilSafe(this),
+						Arguments: nilSafeArgs(args),
 					})
 				})
 				return
@@ -2494,7 +2642,7 @@ func AssertConstructor(v Value) (Constructor, bool) {
 		if ctor := obj.self.assertConstructor(); ctor != nil {
 			return func(newTarget *Object, args ...Value) (ret *Object, err error) {
 				err = obj.runtime.runWrapped(func() {
-					ret = ctor(args, newTarget)
+					ret = ctor(nilSafeArgs(args), newTarget)
 				})
 				return
 			}, true
@@ -2682,8 +2830,29 @@ func createDataPropertyOrThrow(o *Object, p Value, v Value) {
 	}, true)
 }
 
+func toStringValue(v Value) Value {
+	switch s := v.(type) {
+	case asciiString, unicodeString, valueInt, valueFloat, valueBool:
+		return v
+	case *concatString:
+		if left, right := s.load(); right == nil {
+			return toStringValue(left)
+		}
+		return v
+	}
+	return v.ToString()
+}
+
+func toNumberValue(v Value) Value {
+	switch v := v.(type) {
+	case valueInt, valueFloat:
+		return v
+	}
+	return v.ToNumber()
+}
+
 func toPropertyKey(key Value) Value {
-	return key.ToString()
+	return toStringValue(key)
 }
 
 func (r *Runtime) getVStr(v Value, p unistring.String) Value {
@@ -2699,32 +2868,176 @@ func (r *Runtime) getV(v Value, p Value) Value {
 type iteratorRecord struct {
 	iterator *Object
 	next     func(FunctionCall) Value
+	nextRes  func(Value) (Value, bool)
+}
+
+func (r *Runtime) wrapIterSeq(nextFunc reflect.Value) (func(Value) (Value, bool), func()) {
+	n, stop := iter.Pull(nextFunc.Seq())
+	return func(Value) (Value, bool) {
+		val, valid := n()
+		if !valid {
+			return _undefined, false
+		}
+		return r.toValue(val.Interface(), val), true
+	}, stop
+}
+
+func (r *Runtime) wrapIterSeq2(nextFunc reflect.Value) (func(Value) (Value, bool), func()) {
+	n, stop := iter.Pull2(nextFunc.Seq2())
+	if nextFunc.Type().In(0).In(1) == reflectTypeError {
+		return func(Value) (Value, bool) {
+			val, errVal, valid := n()
+			if !valid {
+				return _undefined, false
+			}
+			if !errVal.IsNil() {
+				stop()
+				err := errVal.Interface().(error)
+				if _, ok := err.(*Exception); ok {
+					panic(err)
+				}
+				if isUncatchableException(err) {
+					panic(err)
+				}
+				panic(r.NewGoError(err))
+			}
+			return r.toValue(val.Interface(), val), true
+		}, stop
+	}
+
+	return func(Value) (Value, bool) {
+		val1, val2, valid := n()
+		if !valid {
+			return _undefined, false
+		}
+		return r.newArrayValues([]Value{r.toValue(val1.Interface(), val1), r.toValue(val2.Interface(), val2)}), true
+	}, stop
+}
+
+func (r *Runtime) newGoIter(next func(Value) (Value, bool), stop func()) *Object {
+	iterObj := r.NewObject()
+	iterObj.self.setOwnStr("next", r.newIteratorNextFunc(func(functionCall FunctionCall) Value {
+		value, valid := next(nil)
+		return r.createIterResultObject(value, !valid)
+	}, 0, func(*Object) func(Value) (Value, bool) {
+		return next
+	}), false)
+	if stop != nil {
+		iterObj.self.setOwnStr("return", r.ToValue(func(call FunctionCall) Value {
+			stop()
+			return r.createIterResultObject(call.Argument(0), true)
+		}), false)
+	}
+	return iterObj
+}
+
+func (r *Runtime) getGoFuncIterator(fn reflect.Value) func(FunctionCall) Value {
+	typ := fn.Type()
+	if typ.CanSeq() {
+		return func(FunctionCall) Value {
+			return r.newGoIter(r.wrapIterSeq(fn))
+		}
+	}
+	if typ.CanSeq2() {
+		return func(FunctionCall) Value {
+			return r.newGoIter(r.wrapIterSeq2(fn))
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) getIterator(obj Value, method func(FunctionCall) Value) *iteratorRecord {
 	if method == nil {
 		method = toMethod(r.getV(obj, SymIterator))
+	}
+	if method != nil {
+		iter := r.toObject(method(FunctionCall{
+			This: obj,
+		}))
+
+		return r.getIteratorDirect(iter)
+	}
+
+	panic(r.NewTypeError("object is not iterable"))
+}
+
+func (r *Runtime) getOptionalIterator(obj Value, method func(FunctionCall) Value) (ir *iteratorRecord, err error) {
+	err = r.try(func() {
 		if method == nil {
-			panic(r.NewTypeError("object is not iterable"))
+			method = toMethod(r.getV(obj, SymIterator))
 		}
-	}
+		if method != nil {
+			iter := r.toObject(method(FunctionCall{
+				This: obj,
+			}))
 
-	iter := r.toObject(method(FunctionCall{
-		This: obj,
-	}))
-
-	var next func(FunctionCall) Value
-
-	if obj, ok := iter.self.getStr("next", nil).(*Object); ok {
-		if call, ok := obj.self.assertCallable(); ok {
-			next = call
+			ir = r.getIteratorDirect(iter)
 		}
+	})
+	return
+}
+
+func (r *Runtime) getAsyncIterator(obj Value) *iteratorRecord {
+	if method := toMethod(r.getV(obj, SymAsyncIterator)); method != nil {
+		return r.getIterator(obj, method)
+	}
+	return r.createAsyncFromSyncIterator(r.getIterator(obj, nil))
+}
+
+// createAsyncFromSyncIterator implements CreateAsyncFromSyncIterator. The iterator object is only accessible
+// by for-await, so it only needs a 'return' method, 'next' is stored in the record.
+func (r *Runtime) createAsyncFromSyncIterator(syncIter *iteratorRecord) *iteratorRecord {
+	// AsyncFromSyncIteratorContinuation. Closing the sync iterator on rejection ignores any errors from return().
+	continuation := func(result *Object, pcap *promiseCapability, closeOnRejection bool) {
+		done := iteratorComplete(result)
+		value := iteratorValue(result)
+		closeOnRejection = closeOnRejection && !done
+		var valueWrapper *Object
+		if ex := r.vm.try(func() {
+			valueWrapper = r.promiseResolve(r.getPromise(), value)
+		}); ex != nil {
+			if closeOnRejection {
+				_ = r.vm.try(syncIter.returnIter)
+			}
+			panic(ex)
+		}
+		onFulfilled := r.newNativeFunc(func(call FunctionCall) Value {
+			return r.createIterResultObject(call.Argument(0), done)
+		}, "", 1)
+		var onRejected Value = _undefined
+		if closeOnRejection {
+			onRejected = r.newNativeFunc(func(call FunctionCall) Value {
+				_ = r.vm.try(syncIter.returnIter)
+				panic(call.Argument(0))
+			}, "", 1)
+		}
+		r.performPromiseThen(valueWrapper.self.(*Promise), onFulfilled, onRejected, pcap)
 	}
 
-	return &iteratorRecord{
-		iterator: iter,
-		next:     next,
+	next := func(FunctionCall) Value {
+		pcap := r.newPromiseCapability(r.getPromise())
+		pcap.try(func() {
+			if syncIter.next == nil {
+				panic(r.NewTypeError("iterator.next is not a function"))
+			}
+			continuation(r.toObject(syncIter.next(FunctionCall{This: syncIter.iterator})), pcap, true)
+		})
+		return pcap.promise
 	}
+	ret := func(FunctionCall) Value {
+		pcap := r.newPromiseCapability(r.getPromise())
+		pcap.try(func() {
+			if method := toMethod(syncIter.iterator.self.getStr("return", nil)); method != nil {
+				continuation(r.toObject(method(FunctionCall{This: syncIter.iterator})), pcap, false)
+			} else {
+				pcap.resolve(r.createIterResultObject(_undefined, true))
+			}
+		})
+		return pcap.promise
+	}
+	iter := r.NewObject()
+	iter.self._putProp("return", r.newNativeFunc(ret, "return", 0), true, false, true)
+	return &iteratorRecord{iterator: iter, next: next}
 }
 
 func iteratorComplete(iterResult *Object) bool {
@@ -2741,11 +3054,10 @@ func (ir *iteratorRecord) iterate(step func(Value)) {
 		if ir.next == nil {
 			panic(r.NewTypeError("iterator.next is missing or not a function"))
 		}
-		res := r.toObject(ir.next(FunctionCall{This: ir.iterator}))
-		if iteratorComplete(res) {
+		value, valid := ir.stepValue()
+		if !valid {
 			break
 		}
-		value := iteratorValue(res)
 		ret := tryFunc(func() {
 			step(value)
 		})
@@ -2761,11 +3073,10 @@ func (ir *iteratorRecord) iterate(step func(Value)) {
 func (ir *iteratorRecord) step() (value Value, ex *Exception) {
 	r := ir.iterator.runtime
 	ex = r.vm.try(func() {
-		res := r.toObject(ir.next(FunctionCall{This: ir.iterator}))
-		done := iteratorComplete(res)
-		if !done {
-			value = iteratorValue(res)
-		} else {
+		var valid bool
+		value, valid = ir.stepValue()
+		if !valid {
+			value = nil
 			ir.close()
 		}
 	})
@@ -2782,11 +3093,13 @@ func (ir *iteratorRecord) returnIter() {
 	}
 	ir.iterator = nil
 	ir.next = nil
+	ir.nextRes = nil
 }
 
 func (ir *iteratorRecord) close() {
 	ir.iterator = nil
 	ir.next = nil
+	ir.nextRes = nil
 }
 
 // ForOf is a Go equivalent of for-of loop. The function panics if an exception is thrown at any point
@@ -2862,6 +3175,18 @@ func nilSafe(v Value) Value {
 		return v
 	}
 	return _undefined
+}
+
+// nilSafeArgs replaces nil values in args with undefined in place. These are
+// always argument slices, where nil has no meaning and is equivalent to
+// undefined.
+func nilSafeArgs(args []Value) []Value {
+	for i, arg := range args {
+		if arg == nil {
+			args[i] = _undefined
+		}
+	}
+	return args
 }
 
 func isArray(object *Object) bool {
@@ -2958,12 +3283,12 @@ func (r *Runtime) trackPromiseRejection(p *Promise, operation PromiseRejectionOp
 }
 
 func (r *Runtime) callJobCallback(job *jobCallback, this Value, args ...Value) Value {
-	return job.callback(FunctionCall{This: this, Arguments: args})
+	return job.callback(FunctionCall{This: nilSafe(this), Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) invoke(v Value, p unistring.String, args ...Value) Value {
 	o := v.ToObject(r)
-	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: args})
+	return r.toCallable(o.self.getStr(p, nil))(FunctionCall{This: v, Arguments: nilSafeArgs(args)})
 }
 
 func (r *Runtime) iterableToList(iterable Value, method func(FunctionCall) Value) []Value {
@@ -3042,6 +3367,9 @@ func strToInt32(s unistring.String) (int32, bool) {
 		s = s[1:]
 	}
 	l := len(s)
+	if l == 0 {
+		return -1, false
+	}
 	if s[0] == '0' {
 		if l == 1 {
 			return 0, !neg
@@ -3099,6 +3427,9 @@ func strToInt64(s unistring.String) (int64, bool) {
 		s = s[1:]
 	}
 	l := len(s)
+	if l == 0 {
+		return -1, false
+	}
 	if s[0] == '0' {
 		if l == 1 {
 			return 0, !neg
@@ -3220,5 +3551,53 @@ func (r *Runtime) getPrototypeFromCtor(newTarget, defCtor, defProto *Object) *Ob
 	if obj, ok := proto.(*Object); ok {
 		return obj
 	}
+	r.checkFunctionRealm(newTarget)
 	return defProto
+}
+
+// checkFunctionRealm performs the checks of GetFunctionRealm(). There is only one realm, so the only
+// thing left to do is to throw a TypeError if a revoked Proxy is found.
+func (r *Runtime) checkFunctionRealm(obj *Object) {
+	for {
+		switch o := obj.self.(type) {
+		case *boundFuncObject:
+			obj = o.wrapped
+		case *proxyObject:
+			if o.handler == nil {
+				panic(r.NewTypeError("Cannot perform 'GetFunctionRealm' on a proxy that has been revoked"))
+			}
+			obj = o.target
+		default:
+			return
+		}
+	}
+}
+
+// A helper to avoid boxing of asciiString and unicodeString in their baseObject method.
+func (r *Runtime) baseObject(v Value) *Object {
+	if o, ok := v.(*Object); ok {
+		return o
+	}
+	return r.baseObjectNonObject(v)
+}
+
+func (r *Runtime) baseObjectNonObject(v Value) *Object {
+	s, ok := v.(String)
+	if !ok {
+		return v.baseObject(r)
+	}
+	if cs, ok := s.(*concatString); ok {
+		if left, right := cs.load(); right == nil {
+			s = left
+		}
+	}
+	ss := r.getStringSingleton()
+	l := s.Length()
+	if ss.value == nil || ss.length != l {
+		ss.setLength(l)
+	}
+	// s is still a String interface, so assigning it to ss.value reuses the existing
+	// interface box instead of boxing a new one.
+	ss.value = s
+	return ss.val
 }

@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"hash/maphash"
 	"math/big"
 	"testing"
 )
@@ -88,6 +89,23 @@ assert.sameValue(1n << 1n, 2n, "lsh");
 assert.sameValue(4n << -1n, 2n, "neg lsh");
 assert.sameValue(4n >> 1n, 2n, "rsh");
 assert.sameValue(2n >> -2n, 8n, "neg rsh");
+assert.sameValue(1n >> 2n ** 64n, 0n, "rsh 2^64");
+assert.sameValue(-5n >> 2n ** 64n, -1n, "neg rsh 2^64");
+assert.sameValue(-5n << -(2n ** 64n), -1n, "neg lsh -2^64");
+assert.sameValue(0n << 2n ** 64n, 0n, "zero lsh 2^64");
+assert.throws(RangeError, () => { 1n << 2n ** 64n; }, "lsh 2^64");
+assert.throws(RangeError, () => { 1n << 2n ** 30n; }, "lsh 2^30");
+assert.throws(RangeError, () => { 2n << (2n ** 30n - 1n); }, "lsh past 2^30 bits");
+assert.sameValue(1n >> (2n ** 30n + 1n), 0n, "rsh 2^30+1");
+try {
+	1n << 2n ** 30n;
+} catch (e) {
+	assert.sameValue(e.message, "Maximum BigInt size exceeded", "lsh 2^30 message");
+}
+assert.sameValue(2n ** 64n == false, false, "2^64 == false");
+assert.sameValue(2n ** 64n + 1n == true, false, "2^64+1 == true");
+assert.sameValue(-1n == true, false, "-1 == true");
+assert.sameValue(1n == true, true, "1 == true");
 
 let a = 1n;
 assert.sameValue(++a, 2n, "inc");
@@ -114,4 +132,97 @@ assert.sameValue(1n <= 0, false, "le");
 assert.sameValue(0 <= 1n, true, "le");
 `
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestNumberFromBigInt(t *testing.T) {
+	const SCRIPT = `
+assert.sameValue(Number(2n ** 63n), 2 ** 63, "2^63");
+assert.sameValue(Number(2n ** 64n), 2 ** 64, "2^64");
+assert.sameValue(Number(-(2n ** 63n) - 1n), -(2 ** 63), "-2^63-1");
+assert.sameValue(Number(2n ** 64n + 2048n), 2 ** 64, "tie rounds to even (down)");
+assert.sameValue(Number(2n ** 64n + 2049n), 2 ** 64 + 4096, "above tie rounds up");
+assert.sameValue(Number(2n ** 64n + 6144n), 2 ** 64 + 8192, "tie rounds to even (up)");
+assert.sameValue(Number(2n ** 1024n - 2n ** 970n - 1n), Number.MAX_VALUE, "max value");
+assert.sameValue(Number(2n ** 1024n - 2n ** 970n), Infinity, "overflow tie");
+assert.sameValue(Number(10n ** 400n), Infinity, "+Infinity");
+assert.sameValue(Number(-(10n ** 400n)), -Infinity, "-Infinity");
+assert.sameValue(Number(Object(2n ** 64n)), 2 ** 64, "Object");
+assert.sameValue(Number({valueOf() { return 2n ** 64n; }}), 2 ** 64, "valueOf");
+assert.sameValue(new Number(2n ** 64n).valueOf(), 2 ** 64, "new");
+assert.sameValue(new Number(Object(2n ** 64n)).valueOf(), 2 ** 64, "new Object");
+
+assert.sameValue(Number(0n), 0, "0");
+assert.sameValue(Number(10n), 10, "10");
+assert.sameValue(Number(-5n), -5, "-5");
+assert.sameValue(Number(2n ** 53n + 1n), 2 ** 53, "2^53+1");
+assert.sameValue(Number(2n ** 63n - 1n), 2 ** 63, "2^63-1");
+assert.sameValue(new Number(7n).valueOf(), 7, "new 7");
+`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestBigIntConversionErrors(t *testing.T) {
+	const SCRIPT = `
+assert.throws(SyntaxError, () => { BigInt([1, 2]); }, "array");
+assert.throws(SyntaxError, () => { BigInt({}); }, "plain object");
+assert.throws(SyntaxError, () => { BigInt({ toString() { return "1.5"; } }); }, "object to non-integer string");
+assert.throws(SyntaxError, () => { BigInt("184467440737095516160x") }, "trailing garbage");
+assert.throws(SyntaxError, () => { BigInt("18446744073_7095516160") }, "group separator");
+assert.throws(SyntaxError, () => { BigInt("0x-1") }, "0x-1");
+assert.throws(SyntaxError, () => { BigInt("0x+1") }, "0x+1");
+
+assert.sameValue(BigInt("-0"), 0n, "-0");
+assert.sameValue(BigInt([5]), 5n, "array with one element");
+assert.sameValue(BigInt({ valueOf() { return 7; } }), 7n, "object to number");
+assert.sameValue(BigInt({ valueOf() { return 8n; } }), 8n, "object to bigint");
+assert.sameValue(BigInt({ valueOf() { return "09223372036854775808"; } }), 9223372036854775808n, "09223372036854775808");
+assert.sameValue(BigInt({ valueOf() {return "-018446744073709551616";} }), -18446744073709551616n, "-018446744073709551616");
+assert.throws(RangeError, () => { BigInt({ valueOf() { return 1.5; } }); }, "object to non-integer number");
+
+assert.throws(RangeError, () => { BigInt.asIntN(-1); }, "asIntN negative bits before missing bigint");
+assert.throws(RangeError, () => { BigInt.asUintN(Infinity); }, "asUintN infinite bits before missing bigint");
+assert.throws(TypeError, () => { BigInt.asIntN(8); }, "asIntN missing bigint");
+assert.throws(TypeError, () => { BigInt.asUintN(8); }, "asUintN missing bigint");
+assert.sameValue(BigInt.asIntN(3, 25n), 1n, "asIntN");
+assert.sameValue(BigInt.asUintN(undefined, 5n), 0n, "asUintN undefined bits");
+`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestBigIntAsIntNLargeBits(t *testing.T) {
+	const SCRIPT = `
+assert.sameValue(BigInt.asIntN(2 ** 53 - 1, 1n << 63n), 1n << 63n, "asIntN max bits positive");
+assert.sameValue(BigInt.asIntN(2 ** 53 - 1, -(1n << 63n)), -(1n << 63n), "asIntN max bits negative");
+assert.sameValue(BigInt.asUintN(2 ** 53 - 1, 1n << 63n), 1n << 63n, "asUintN max bits");
+assert.sameValue(BigInt.asIntN(2 ** 48, 5n), 5n, "asIntN large bits");
+assert.sameValue(BigInt.asUintN(2 ** 48, 5n), 5n, "asUintN large bits");
+assert.sameValue(BigInt.asIntN(64, -(1n << 63n)), -(1n << 63n), "asIntN min value");
+assert.sameValue(BigInt.asIntN(64, 1n << 63n), -(1n << 63n), "asIntN wraps");
+assert.sameValue(BigInt.asIntN(0, 0n), 0n, "asIntN zero bits");
+`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func BenchmarkBigIntHash(b *testing.B) {
+	v := (*valueBigInt)(big.NewInt(4564376546398675))
+	h := &maphash.Hash{}
+	b.ReportAllocs()
+	for b.Loop() {
+		v.hash(h)
+	}
+}
+
+func BenchmarkStringToBigInt(b *testing.B) {
+	b.Run("short", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			stringToBigInt("1234567890")
+		}
+	})
+	b.Run("long", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			stringToBigInt("09223372036854775808")
+		}
+	})
 }
