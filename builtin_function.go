@@ -288,7 +288,7 @@ func (r *Runtime) createAsyncFunctionProto(val *Object) objectImpl {
 	}
 	o.init()
 
-	o._putProp("constructor", r.getAsyncFunction(), true, false, true)
+	o._putProp("constructor", r.getAsyncFunction(), false, false, true)
 
 	o._putSym(SymToStringTag, valueProp(asciiString(classAsyncFunction), false, false, true))
 
