@@ -324,15 +324,12 @@ func createBigIntTemplate() *objectTemplate {
 }
 
 func (r *Runtime) builtin_BigInt(call FunctionCall) Value {
-	if len(call.Arguments) > 0 {
-		switch v := call.Argument(0).(type) {
-		case *valueBigInt, valueInt, valueFloat, *Object:
-			return numberToBigInt(v)
-		default:
-			return toBigInt(v)
-		}
+	switch v := call.Argument(0).(type) {
+	case *valueBigInt, valueInt, valueFloat, *Object:
+		return numberToBigInt(v)
+	default:
+		return toBigInt(v)
 	}
-	return (*valueBigInt)(big0)
 }
 
 func (r *Runtime) builtin_newBigInt(_ []Value, _ *Object) *Object {

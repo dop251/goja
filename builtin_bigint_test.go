@@ -163,6 +163,8 @@ assert.sameValue(new Number(7n).valueOf(), 7, "new 7");
 
 func TestBigIntConversionErrors(t *testing.T) {
 	const SCRIPT = `
+assert.throws(TypeError, () => { BigInt(); }, "no argument");
+assert.throws(TypeError, () => { BigInt(undefined); }, "undefined");
 assert.throws(SyntaxError, () => { BigInt([1, 2]); }, "array");
 assert.throws(SyntaxError, () => { BigInt({}); }, "plain object");
 assert.throws(SyntaxError, () => { BigInt({ toString() { return "1.5"; } }); }, "object to non-integer string");
