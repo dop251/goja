@@ -512,10 +512,11 @@ func (r *Runtime) getSetRecord(value Value) *setRecord {
 		panic(r.NewTypeError("size is NaN"))
 	}
 	// 6. Let intSize be ! ToIntegerOrInfinity(numberSize).
-	intSize := toInt(numberSize)
+	// ±Infinity and other values out of the int range are clamped, which keeps the size comparisons correct.
+	intSize := toIntClamp(numberSize.ToInteger())
 	// 7. If intSize < 0, throw a RangeError exception.
 	if intSize < 0 {
-		panic(r.newErrorf(r.getRangeError(), "Invalid size: %d", intSize))
+		panic(r.newErrorf(r.getRangeError(), "Invalid size: %s", numberSize.String()))
 	}
 
 	// 8. Let has be ? Get(obj, "has").
