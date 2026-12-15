@@ -15,7 +15,7 @@ import (
 const hex = "0123456789abcdef"
 
 func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
-	value := r.parseJSON(call.Argument(0).toString().String())
+	value := r.parseJSON(call.Argument(0).toString())
 
 	var reviver func(FunctionCall) Value
 
@@ -84,30 +84,27 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 	if replacer != nil {
 		if isArray(replacer) {
 			length := toLength(replacer.self.getStr("length", nil))
-			seen := map[string]bool{}
+			seen := map[unistring.String]bool{}
 			propertyList := make([]Value, length)
 			length = 0
 			for index := range propertyList {
-				var name string
 				value := replacer.self.getIdx(valueInt(int64(index)), nil)
 				switch v := value.(type) {
 				case valueFloat, valueInt, String:
-					name = value.String()
 				case *Object:
-					switch v.self.className() {
-					case classNumber, classString:
-						name = value.String()
-					default:
+					if class := v.self.className(); class != classNumber && class != classString {
 						continue
 					}
 				default:
 					continue
 				}
-				if seen[name] {
+				name := value.toString()
+				key := name.string()
+				if seen[key] {
 					continue
 				}
-				seen[name] = true
-				propertyList[length] = newStringValue(name)
+				seen[key] = true
+				propertyList[length] = name
 				length += 1
 			}
 			ctx.propertyList = propertyList[0:length]

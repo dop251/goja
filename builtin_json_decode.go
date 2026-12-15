@@ -16,25 +16,60 @@ type jsonPair struct {
 }
 
 type jsonParser struct {
-	r     *Runtime
-	data  string
-	pos   int
-	depth int
-	keys  map[string]unistring.String
+	r *Runtime
+
+	// Positions count bytes for UTF-8 input and code units for UTF-16.
+	// All JSON syntax outside string contents is ASCII.
+	data   string
+	wide   []uint16
+	length int
+	pos    int
+	depth  int
+	keys   map[string]unistring.String
 
 	// reusable scratch stacks shared across nesting levels
 	pairs    []jsonPair
 	elements []Value
 }
 
-func (r *Runtime) parseJSON(data string) Value {
-	p := jsonParser{r: r, data: data}
+// Keep imported Go strings in UTF-8. Native JS strings may contain lone
+// surrogates, which would be lost if converted with String().
+func (r *Runtime) parseJSON(data String) Value {
+	p := jsonParser{r: r}
+	if imported, ok := data.(*importedString); ok {
+		p.data = imported.s
+	} else {
+		ascii, wide := devirtualizeString(data)
+		if wide != nil {
+			p.wide = wide[1:] // skip the internal BOM
+		} else {
+			p.data = string(ascii)
+		}
+	}
+	p.length = len(p.data) + len(p.wide)
 	v := p.parseValue()
 	p.skipWS()
-	if p.pos < len(p.data) {
+	if p.pos < p.length {
 		p.errUnexpectedToken(p.pos)
 	}
 	return v
+}
+
+func (p *jsonParser) at(i int) uint16 {
+	if p.wide != nil {
+		return p.wide[i]
+	}
+	return uint16(p.data[i])
+}
+
+func (p *jsonParser) writeSpan(sb *StringBuilder, start, end int) {
+	if p.wide != nil {
+		for _, unit := range p.wide[start:end] {
+			sb.WriteRune(rune(unit))
+		}
+	} else {
+		sb.WriteUTF8String(p.data[start:end])
+	}
 }
 
 func (p *jsonParser) error(msg string) {
@@ -46,12 +81,12 @@ func (p *jsonParser) errUnexpectedEnd() {
 }
 
 func (p *jsonParser) errUnexpectedToken(pos int) {
-	p.error("Unexpected token " + string(p.data[pos]) + " in JSON at position " + strconv.Itoa(pos))
+	p.error("Unexpected token " + string(rune(p.at(pos))) + " in JSON at position " + strconv.Itoa(pos))
 }
 
 func (p *jsonParser) skipWS() {
-	for p.pos < len(p.data) {
-		switch p.data[p.pos] {
+	for p.pos < p.length {
+		switch p.at(p.pos) {
 		case ' ', '\t', '\n', '\r':
 			p.pos++
 		default:
@@ -62,10 +97,10 @@ func (p *jsonParser) skipWS() {
 
 func (p *jsonParser) parseValue() Value {
 	p.skipWS()
-	if p.pos >= len(p.data) {
+	if p.pos >= p.length {
 		p.errUnexpectedEnd()
 	}
-	switch c := p.data[p.pos]; c {
+	switch c := p.at(p.pos); c {
 	case '{':
 		p.pos++
 		return p.parseObject()
@@ -94,11 +129,13 @@ func (p *jsonParser) parseValue() Value {
 }
 
 func (p *jsonParser) parseLiteral(lit string) {
-	if len(p.data)-p.pos < len(lit) {
+	if p.length-p.pos < len(lit) {
 		p.errUnexpectedEnd()
 	}
-	if p.data[p.pos:p.pos+len(lit)] != lit {
-		p.errUnexpectedToken(p.pos)
+	for i := 0; i < len(lit); i++ {
+		if p.at(p.pos+i) != uint16(lit[i]) {
+			p.errUnexpectedToken(p.pos + i)
+		}
 	}
 	p.pos += len(lit)
 }
@@ -113,10 +150,10 @@ func (p *jsonParser) enter() {
 func (p *jsonParser) parseObject() *Object {
 	p.enter()
 	p.skipWS()
-	if p.pos >= len(p.data) {
+	if p.pos >= p.length {
 		p.errUnexpectedEnd()
 	}
-	if p.data[p.pos] == '}' {
+	if p.at(p.pos) == '}' {
 		p.pos++
 		p.depth--
 		return p.r.NewObject()
@@ -124,29 +161,29 @@ func (p *jsonParser) parseObject() *Object {
 	base := len(p.pairs)
 	for {
 		p.skipWS()
-		if p.pos >= len(p.data) {
+		if p.pos >= p.length {
 			p.errUnexpectedEnd()
 		}
-		if p.data[p.pos] != '"' {
+		if p.at(p.pos) != '"' {
 			p.errUnexpectedToken(p.pos)
 		}
 		p.pos++
 		key := p.parseObjectKey()
 		p.skipWS()
-		if p.pos >= len(p.data) {
+		if p.pos >= p.length {
 			p.errUnexpectedEnd()
 		}
-		if p.data[p.pos] != ':' {
+		if p.at(p.pos) != ':' {
 			p.errUnexpectedToken(p.pos)
 		}
 		p.pos++
 		value := p.parseValue()
 		p.pairs = append(p.pairs, jsonPair{key: key, value: value})
 		p.skipWS()
-		if p.pos >= len(p.data) {
+		if p.pos >= p.length {
 			p.errUnexpectedEnd()
 		}
-		switch p.data[p.pos] {
+		switch p.at(p.pos) {
 		case ',':
 			p.pos++
 		case '}':
@@ -186,10 +223,10 @@ func (p *jsonParser) makeObject(pairs []jsonPair) *Object {
 func (p *jsonParser) parseArray() *Object {
 	p.enter()
 	p.skipWS()
-	if p.pos >= len(p.data) {
+	if p.pos >= p.length {
 		p.errUnexpectedEnd()
 	}
-	if p.data[p.pos] == ']' {
+	if p.at(p.pos) == ']' {
 		p.pos++
 		p.depth--
 		return p.r.newArrayValues(nil)
@@ -198,10 +235,10 @@ func (p *jsonParser) parseArray() *Object {
 	for {
 		p.elements = append(p.elements, p.parseValue())
 		p.skipWS()
-		if p.pos >= len(p.data) {
+		if p.pos >= p.length {
 			p.errUnexpectedEnd()
 		}
-		switch p.data[p.pos] {
+		switch p.at(p.pos) {
 		case ',':
 			p.pos++
 		case ']':
@@ -228,8 +265,16 @@ func (p *jsonParser) parseArray() *Object {
 // scanString finds the end of the string literal starting at p.pos (after the
 // opening quote) without decoding escapes.
 func (p *jsonParser) scanString() (end int, hasEscapes, hasNonAscii bool) {
-	for i := p.pos; i < len(p.data); i++ {
-		switch c := p.data[i]; {
+	if p.wide != nil {
+		return scanJSONString(p, p.wide)
+	}
+	return scanJSONString(p, []byte(p.data))
+}
+
+// Select the unit width once for each token, outside the scanning loops.
+func scanJSONString[T byte | uint16](p *jsonParser, data []T) (end int, hasEscapes, hasNonAscii bool) {
+	for i := p.pos; i < len(data); i++ {
+		switch c := data[i]; {
 		case c == '"':
 			return i, hasEscapes, hasNonAscii
 		case c == '\\':
@@ -249,20 +294,25 @@ func (p *jsonParser) scanString() (end int, hasEscapes, hasNonAscii bool) {
 // interning the result so repeated keys are only allocated once.
 func (p *jsonParser) parseObjectKey() unistring.String {
 	end, hasEscapes, hasNonAscii := p.scanString()
-	raw := p.data[p.pos:end]
-	if key, ok := p.keys[raw]; ok {
+	// A parse has only one input encoding. Compare the original bytes so
+	// even escaped keys and lone surrogates need decoding only on a miss.
+	var raw []byte
+	if p.wide != nil {
+		raw = uint16AsBytes(p.wide[p.pos:end])
+	} else {
+		raw = []byte(p.data[p.pos:end])
+	}
+	if key, ok := p.keys[string(raw)]; ok {
 		p.pos = end + 1
 		return key
 	}
+	mapKey := string(raw)
 	var key unistring.String
-	var mapKey string
-	if !hasEscapes && !hasNonAscii {
-		mapKey = strings.Clone(raw)
+	if p.wide == nil && !hasEscapes && !hasNonAscii {
 		key = unistring.String(mapKey)
 		p.pos = end + 1
 	} else {
-		mapKey = strings.Clone(raw)
-		key = p.parseString().string()
+		key = p.decodeString(end, hasEscapes, hasNonAscii).string()
 	}
 	if p.keys == nil {
 		p.keys = make(map[string]unistring.String)
@@ -273,16 +323,23 @@ func (p *jsonParser) parseObjectKey() unistring.String {
 
 // parseString parses a string literal at p.pos (after the opening quote).
 func (p *jsonParser) parseString() String {
-	end, hasEscapes, hasNonAscii := p.scanString()
-	if !hasEscapes {
-		raw := p.data[p.pos:end]
-		p.pos = end + 1
-		if !hasNonAscii {
-			return asciiString(strings.Clone(raw))
-		}
-		return stringValueFromRaw(unistring.NewFromString(raw))
+	return p.decodeString(p.scanString())
+}
+
+func (p *jsonParser) decodeString(end int, hasEscapes, hasNonAscii bool) String {
+	if hasEscapes {
+		return p.parseStringSlow(end)
 	}
-	return p.parseStringSlow(end)
+	start := p.pos
+	p.pos = end + 1
+	if p.wide != nil {
+		return StringFromUTF16(p.wide[start:end])
+	}
+	raw := p.data[start:end]
+	if !hasNonAscii {
+		return asciiString(strings.Clone(raw))
+	}
+	return newStringValue(raw)
 }
 
 func (p *jsonParser) parseStringSlow(approxEnd int) String {
@@ -290,19 +347,19 @@ func (p *jsonParser) parseStringSlow(approxEnd int) String {
 	sb.Grow(approxEnd - p.pos)
 	i := p.pos
 	start := i
-	for i < len(p.data) {
-		switch c := p.data[i]; {
+	for i < p.length {
+		switch c := p.at(i); {
 		case c == '"':
-			sb.WriteUTF8String(p.data[start:i])
+			p.writeSpan(&sb, start, i)
 			p.pos = i + 1
 			return sb.String()
 		case c == '\\':
-			sb.WriteUTF8String(p.data[start:i])
+			p.writeSpan(&sb, start, i)
 			i++
-			if i >= len(p.data) {
+			if i >= p.length {
 				p.errUnexpectedEnd()
 			}
-			switch e := p.data[i]; e {
+			switch e := p.at(i); e {
 			case '"', '\\', '/':
 				sb.WriteRune(rune(e))
 				i++
@@ -322,13 +379,13 @@ func (p *jsonParser) parseStringSlow(approxEnd int) String {
 				sb.WriteRune('\t')
 				i++
 			case 'u':
-				if i+4 >= len(p.data) {
+				if i+4 >= p.length {
 					p.errUnexpectedEnd()
 				}
 				var code rune
 				for j := i + 1; j <= i+4; j++ {
 					code <<= 4
-					switch d := p.data[j]; {
+					switch d := p.at(j); {
 					case d >= '0' && d <= '9':
 						code |= rune(d - '0')
 					case d >= 'a' && d <= 'f':
@@ -357,24 +414,31 @@ func (p *jsonParser) parseStringSlow(approxEnd int) String {
 }
 
 func (p *jsonParser) parseNumber() Value {
+	if p.wide != nil {
+		return parseJSONNumber(p, p.wide)
+	}
+	return parseJSONNumber(p, []byte(p.data))
+}
+
+func parseJSONNumber[T byte | uint16](p *jsonParser, data []T) Value {
 	start := p.pos
 	i := p.pos
 	neg := false
-	if p.data[i] == '-' {
+	if data[i] == '-' {
 		neg = true
 		i++
 	}
-	if i >= len(p.data) {
+	if i >= len(data) {
 		p.errUnexpectedEnd()
 	}
 	var intVal int64
 	digits := 0
-	if p.data[i] == '0' {
+	if data[i] == '0' {
 		i++
 		digits = 1
-	} else if c := p.data[i]; c >= '1' && c <= '9' {
-		for i < len(p.data) {
-			c := p.data[i]
+	} else if c := data[i]; c >= '1' && c <= '9' {
+		for i < len(data) {
+			c := data[i]
 			if c < '0' || c > '9' {
 				break
 			}
@@ -386,26 +450,26 @@ func (p *jsonParser) parseNumber() Value {
 		p.errUnexpectedToken(i)
 	}
 	isFloat := false
-	if i < len(p.data) && p.data[i] == '.' {
+	if i < len(data) && data[i] == '.' {
 		isFloat = true
 		i++
-		if i >= len(p.data) || p.data[i] < '0' || p.data[i] > '9' {
+		if i >= len(data) || data[i] < '0' || data[i] > '9' {
 			p.errNumber(i)
 		}
-		for i < len(p.data) && p.data[i] >= '0' && p.data[i] <= '9' {
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
 			i++
 		}
 	}
-	if i < len(p.data) && (p.data[i] == 'e' || p.data[i] == 'E') {
+	if i < len(data) && (data[i] == 'e' || data[i] == 'E') {
 		isFloat = true
 		i++
-		if i < len(p.data) && (p.data[i] == '+' || p.data[i] == '-') {
+		if i < len(data) && (data[i] == '+' || data[i] == '-') {
 			i++
 		}
-		if i >= len(p.data) || p.data[i] < '0' || p.data[i] > '9' {
+		if i >= len(data) || data[i] < '0' || data[i] > '9' {
 			p.errNumber(i)
 		}
-		for i < len(p.data) && p.data[i] >= '0' && p.data[i] <= '9' {
+		for i < len(data) && data[i] >= '0' && data[i] <= '9' {
 			i++
 		}
 	}
@@ -420,7 +484,19 @@ func (p *jsonParser) parseNumber() Value {
 		}
 		return intToValue(intVal)
 	}
-	f, err := strconv.ParseFloat(p.data[start:i], 64)
+	// ParseFloat accepts a Go string. Only convert the validated ASCII
+	// number, and only for UTF-16 input.
+	var f float64
+	var err error
+	if p.wide == nil {
+		f, err = strconv.ParseFloat(p.data[start:i], 64)
+	} else {
+		buf := make([]byte, i-start)
+		for j, c := range data[start:i] {
+			buf[j] = byte(c)
+		}
+		f, err = strconv.ParseFloat(string(buf), 64)
+	}
 	if err != nil {
 		if numErr, ok := err.(*strconv.NumError); !ok || numErr.Err != strconv.ErrRange {
 			p.errNumber(start)
@@ -431,7 +507,7 @@ func (p *jsonParser) parseNumber() Value {
 }
 
 func (p *jsonParser) errNumber(pos int) {
-	if pos >= len(p.data) {
+	if pos >= p.length {
 		p.errUnexpectedEnd()
 	}
 	p.errUnexpectedToken(pos)

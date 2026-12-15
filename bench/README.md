@@ -16,6 +16,9 @@ benchmark runs.
 # Quick check of all sizes and operations
 python3 bench/json_bench.py --benchtime 1x --repeat 1
 
+# Parse unicode.json as a native JavaScript UTF-16 string after generating fixtures
+go test -run '^$' -bench '^BenchmarkJSONParseUTF16$' -benchmem -count 6 .
+
 # Longer measurements and separate profiling runs
 python3 bench/json_bench.py --fixtures medium-10x.json medium-100x.json \
   --benchtime 3s --repeat 5 --profiles --output /tmp/json-benchmark-results

@@ -185,6 +185,19 @@ func TestJSONParseConformance(t *testing.T) {
 	assert(JSON.parse('"\\"\\\\\\/\\b\\f\\n\\r\\t"') === "\"\\/\b\f\n\r\t", "escapes");
 	assert(JSON.parse('"héllo日本"') === "héllo日本", "raw unicode");
 
+	// Construct the input in JavaScript so raw code units reach JSON.parse.
+	const high = String.fromCharCode(0xd800), low = String.fromCharCode(0xdc00);
+	const parseString = s => JSON.parse('"' + s + '"');
+	assert(parseString(high) === high && parseString(low) === low, "raw lone surrogates");
+	assert(parseString(high + '\\udc00') === high + low, "raw high, escaped low");
+	assert(parseString('\\ud800' + low) === high + low, "escaped high, raw low");
+	assert(parseString('\\\\' + high + '\\n' + low) === '\\' + high + '\n' + low, "escaped spans");
+	assert(parseString('x'.repeat(50) + high).charCodeAt(50) === 0xd800, "concatenated input");
+	assert(JSON.stringify(parseString(low)) === '"\\udc00"', "raw surrogate round trip");
+	const mixed = JSON.parse('["' + high + '",1.25e2,true,false,null,-0]');
+	assert(mixed[0] === high && mixed[1] === 125 && mixed[2] === true && mixed[3] === false &&
+		mixed[4] === null && Object.is(mixed[5], -0), "UTF-16 input with numbers and literals");
+
 	// literals, arrays, objects
 	assert(JSON.parse('true') === true, "true");
 	assert(JSON.parse('false') === false, "false");
@@ -200,6 +213,11 @@ func TestJSONParseConformance(t *testing.T) {
 	assert(protoObj.__proto__.x === 1, "__proto__ value");
 	var uniKeys = JSON.parse('{"ключ":1,"\\u043a\\u043b\\u044e\\u04472":2}');
 	assert(uniKeys["ключ"] === 1 && uniKeys["ключ2"] === 2, "unicode keys");
+	const keys = JSON.parse('{"' + high + '":1,"' + low + '":2,"\ufffd":3,"\\ud800":4,"":5}');
+	assert(Object.keys(keys).length === 4 && keys[high] === 4 && keys[low] === 2 &&
+		keys["\ufffd"] === 3 && keys[""] === 5, "distinct and duplicate UTF-16 keys");
+	assert(JSON.stringify(keys, [low, new String(high), low]) === '{"\\udc00":2,"\\ud800":4}',
+		"UTF-16 keys in replacer list");
 
 	// syntax errors
 	assertThrowsSyntax(function() { JSON.parse('') }, "empty");
@@ -225,6 +243,10 @@ func TestJSONParseConformance(t *testing.T) {
 	assertThrowsSyntax(function() { JSON.parse('"a\tb"') }, "raw control char");
 	assertThrowsSyntax(function() { JSON.parse('"\\uZZZZ"') }, "bad hex escape");
 	assertThrowsSyntax(function() { JSON.parse('"\\x41"') }, "bad escape");
+	assertThrowsSyntax(() => JSON.parse('["' + high + '",' + low + ']'), "surrogate outside string");
+	assertThrowsSyntax(() => parseString('\\' + high), "surrogate in escape");
+	assertThrowsSyntax(() => parseString('\\u00' + low + '0'), "surrogate in hex escape");
+	assertThrowsSyntax(() => JSON.parse('1\u0130'), "non-ASCII unit with a digit as its low byte");
 
 	// round-trip
 	var obj = {a: [1, -2.5, "x", true, null, {b: "\ud800\u00e9"}], c: -0.125};
@@ -246,7 +268,7 @@ func TestJSONParseDepthLimit(t *testing.T) {
 
 func TestJSONParsedObjectStorage(t *testing.T) {
 	vm := New()
-	parsed := vm.parseJSON(`{"a":1,"b":2}`).(*Object)
+	parsed := vm.parseJSON(asciiString(`{"a":1,"b":2}`)).(*Object)
 	ordinary, err := vm.RunString(`({a: 3, b: 4})`)
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +294,7 @@ func TestJSONParsedObjectStorage(t *testing.T) {
 		t.Fatal("adding an index should preserve properties on a baseObject")
 	}
 
-	wide := vm.parseJSON(`{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"a":10}`).(*Object)
+	wide := vm.parseJSON(asciiString(`{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"a":10}`)).(*Object)
 	if _, ok := wide.self.(*baseObject); !ok || wide.Get("a").ToInteger() != 10 || len(wide.Keys()) != 9 {
 		t.Fatal("wide object did not preserve the last value of a duplicate key")
 	}
@@ -448,6 +470,21 @@ func BenchmarkJSONParseFixture(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// Unlike vm.ToValue with a Go string, this supplies native UTF-16 input.
+func BenchmarkJSONParseUTF16(b *testing.B) {
+	arg := newStringValue(loadJSONFixture(b, "unicode.json"))
+	vm := New()
+	parse, _ := AssertFunction(vm.Get("JSON").(*Object).Get("parse"))
+	b.SetBytes(2 * int64(arg.Length()))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := parse(nil, arg); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
