@@ -2616,10 +2616,21 @@ func (r *Runtime) SetMaxStringLength(length int) {
 
 // checkStringLength throws a RangeError if a string of the given length exceeds the limit set by SetMaxStringLength.
 // A negative length is the result of an integer overflow and is refused as well.
+// It is small enough to be inlined; the hot paths call it only when stringLengthLimited reports true.
 func (r *Runtime) checkStringLength(length int) {
 	if length < 0 || length > r.vm.maxStringLength {
-		panic(r.newError(r.getRangeError(), "Invalid string length"))
+		r.throwInvalidStringLength()
 	}
+}
+
+// stringLengthLimited reports whether a limit was set with SetMaxStringLength. The hot paths test it first, so that
+// they compute no lengths when there is no limit.
+func (r *Runtime) stringLengthLimited() bool {
+	return r.vm.maxStringLength != math.MaxInt
+}
+
+func (r *Runtime) throwInvalidStringLength() {
+	panic(r.newError(r.getRangeError(), "Invalid string length"))
 }
 
 // New is an equivalent of the 'new' operator allowing to call it directly from Go.

@@ -208,23 +208,37 @@ func (r *Runtime) arrayproto_join(call FunctionCall) Value {
 	}
 
 	var buf StringBuilder
-	length := 0
-	write := func(s String) {
-		length += s.Length()
-		r.checkStringLength(length)
-		buf.WriteString(s)
+	// Each piece is checked before it is written. length and sepLen stay 0 when there is no limit.
+	limited := r.stringLengthLimited()
+	length, sepLen := 0, 0
+	if limited {
+		sepLen = sep.Length()
 	}
 
 	element0 := o.self.getIdx(valueInt(0), nil)
 	if element0 != nil && element0 != _undefined && element0 != _null {
-		write(element0.toString())
+		s := element0.toString()
+		if limited {
+			length += s.Length()
+			r.checkStringLength(length)
+		}
+		buf.WriteString(s)
 	}
 
 	for i := 1; i < l; i++ {
-		write(sep)
+		if limited {
+			length += sepLen
+			r.checkStringLength(length)
+		}
+		buf.WriteString(sep)
 		element := o.self.getIdx(valueInt(int64(i)), nil)
 		if element != nil && element != _undefined && element != _null {
-			write(element.toString())
+			s := element.toString()
+			if limited {
+				length += s.Length()
+				r.checkStringLength(length)
+			}
+			buf.WriteString(s)
 		}
 	}
 

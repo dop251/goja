@@ -235,16 +235,20 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 	r.checkObjectCoercible(call.This)
 	strs := make([]String, len(call.Arguments)+1)
 	strs[0] = call.This.toString()
-	totalLen := strs[0].Length()
 	for i, arg := range call.Arguments {
 		strs[i+1] = arg.toString()
-		totalLen += strs[i+1].Length()
 	}
-	// Check the total before any operand is flattened, so that a rope over the limit is never copied.
-	r.checkStringLength(totalLen)
+	if r.stringLengthLimited() {
+		// Check the total before any operand is flattened, so that a rope over the limit is never copied.
+		totalLen := 0
+		for _, s := range strs {
+			totalLen += s.Length()
+		}
+		r.checkStringLength(totalLen)
+	}
 	a, u := devirtualizeString(strs[0])
 	allAscii := true
-	totalLen = 0
+	totalLen := 0
 	if u == nil {
 		strs[0] = a
 		totalLen = len(a)

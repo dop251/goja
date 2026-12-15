@@ -1434,7 +1434,9 @@ func (_add) exec(vm *vm) {
 		if !isRightString {
 			rightString = right.toString()
 		}
-		vm.r.checkStringLength(leftString.Length() + rightString.Length())
+		if vm.maxStringLength != math.MaxInt {
+			vm.r.checkStringLength(leftString.Length() + rightString.Length())
+		}
 		ret = leftString.Concat(rightString)
 	} else {
 		switch left := left.(type) {
@@ -5589,13 +5591,15 @@ type concatStrings int
 
 func (n concatStrings) exec(vm *vm) {
 	strs := vm.stack[vm.sp-int(n) : vm.sp]
-	// Check the total before any operand is flattened, so that a rope over the limit is never copied.
-	length := 0
-	for _, s := range strs {
-		length += s.(String).Length()
+	if vm.maxStringLength != math.MaxInt {
+		// Check the total before any operand is flattened, so that a rope over the limit is never copied.
+		length := 0
+		for _, s := range strs {
+			length += s.(String).Length()
+		}
+		vm.r.checkStringLength(length)
 	}
-	vm.r.checkStringLength(length)
-	length = 0
+	length := 0
 	allAscii := true
 	for i, s := range strs {
 		switch s := s.(type) {
