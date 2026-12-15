@@ -14,6 +14,15 @@ import (
 
 const hex = "0123456789abcdef"
 
+// ASCII bytes that can appear in a JSON string without escaping.
+var jsonPlainASCII = func() [256]bool {
+	var plain [256]bool
+	for c := 0x20; c < utf8.RuneSelf; c++ {
+		plain[c] = c != '"' && c != '\\'
+	}
+	return plain
+}()
+
 func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
 	value := r.parseJSON(call.Argument(0).toString())
 
@@ -499,7 +508,7 @@ func (ctx *_builtinJSON_stringifyContext) quoteAscii(s string) {
 	start := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c >= 0x20 && c != '"' && c != '\\' {
+		if jsonPlainASCII[c] {
 			continue
 		}
 		ctx.buf.WriteString(s[start:i])

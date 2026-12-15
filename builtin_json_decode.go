@@ -3,7 +3,6 @@ package goja
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/dop251/goja/unistring"
 )
@@ -13,6 +12,11 @@ const maxJSONParseDepth = 10000
 type jsonPair struct {
 	key   unistring.String
 	value Value
+}
+
+type jsonKey struct {
+	raw string
+	key unistring.String
 }
 
 type jsonParser struct {
@@ -25,11 +29,15 @@ type jsonParser struct {
 	length int
 	pos    int
 	depth  int
-	keys   map[string]unistring.String
 
 	// reusable scratch stacks shared across nesting levels
 	pairs    []jsonPair
 	elements []Value
+
+	// Store the first key in each slot inline. Collisions and empty keys use the map.
+	keyCache [32]jsonKey
+	keys     map[string]unistring.String
+	keyCount int
 }
 
 // Keep imported Go strings in UTF-8. Native JS strings may contain lone
@@ -201,23 +209,29 @@ func (p *jsonParser) parseObject() *Object {
 func (p *jsonParser) makeObject(pairs []jsonPair) *Object {
 	// Repeated keys can make the number of pairs much larger than the
 	// property count. The parser's interned keys give another upper bound.
-	size := min(len(pairs), len(p.keys))
-	var obj *Object
+	size := min(len(pairs), p.keyCount)
 	if size <= tinyObjectMaxProps {
 		tiny := p.r.newTinyObject(p.r.global.ObjectPrototype)
 		tiny.values = make([]Value, 0, size)
-		obj = tiny.val
-	} else {
-		base := p.r.newBaseObject(p.r.global.ObjectPrototype, classObject)
-		base.values = make(map[unistring.String]Value, size)
-		base.propNames = make([]unistring.String, 0, size)
-		obj = base.val
+		obj := tiny.val
+		for _, pair := range pairs {
+			// An indexed key can switch obj.self from tinyObject to baseObject.
+			obj.self._putProp(pair.key, pair.value, true, true, true)
+		}
+		return obj
 	}
+
+	base := p.r.newBaseObject(p.r.global.ObjectPrototype, classObject)
+	base.values = make(map[unistring.String]Value, size)
+	base.propNames = make([]unistring.String, 0, size)
 	for _, pair := range pairs {
-		// An indexed key can switch obj.self from tinyObject to baseObject.
-		obj.self._putProp(pair.key, pair.value, true, true, true)
+		// Only a new key grows the map. A duplicate keeps its original position.
+		base.values[pair.key] = pair.value
+		if len(base.values) > len(base.propNames) {
+			base.propNames = append(base.propNames, pair.key)
+		}
 	}
-	return obj
+	return base.val
 }
 
 func (p *jsonParser) parseArray() *Object {
@@ -262,28 +276,44 @@ func (p *jsonParser) parseArray() *Object {
 	}
 }
 
+type jsonStringKind uint8
+
+const (
+	jsonStringRaw   jsonStringKind = iota // unescaped UTF-8 or UTF-16
+	jsonStringASCII                       // can use the bytes of p.data directly
+	jsonStringEscaped
+)
+
 // scanString finds the end of the string literal starting at p.pos (after the
 // opening quote) without decoding escapes.
-func (p *jsonParser) scanString() (end int, hasEscapes, hasNonAscii bool) {
+func (p *jsonParser) scanString() (end int, kind jsonStringKind) {
 	if p.wide != nil {
-		return scanJSONString(p, p.wide)
+		return scanJSONString(p, p.wide, p.pos)
 	}
-	return scanJSONString(p, []byte(p.data))
+	// Most strings are plain ASCII. Resume at the first byte that needs
+	// special handling so a long prefix is only scanned once.
+	i := p.pos
+	for i < len(p.data) && jsonPlainASCII[p.data[i]] {
+		i++
+	}
+	if i < len(p.data) && p.data[i] == '"' {
+		return i, jsonStringASCII
+	}
+	return scanJSONString(p, []byte(p.data), i)
 }
 
 // Select the unit width once for each token, outside the scanning loops.
-func scanJSONString[T byte | uint16](p *jsonParser, data []T) (end int, hasEscapes, hasNonAscii bool) {
-	for i := p.pos; i < len(data); i++ {
+func scanJSONString[T byte | uint16](p *jsonParser, data []T, start int) (end int, kind jsonStringKind) {
+	kind = jsonStringRaw
+	for i := start; i < len(data); i++ {
 		switch c := data[i]; {
 		case c == '"':
-			return i, hasEscapes, hasNonAscii
+			return i, kind
 		case c == '\\':
-			hasEscapes = true
+			kind = jsonStringEscaped
 			i++ // skip the escaped char; it cannot be a closing quote
 		case c < 0x20:
 			p.errUnexpectedToken(i)
-		case c >= utf8.RuneSelf:
-			hasNonAscii = true
 		}
 	}
 	p.errUnexpectedEnd()
@@ -293,7 +323,7 @@ func scanJSONString[T byte | uint16](p *jsonParser, data []T) (end int, hasEscap
 // parseObjectKey parses a string literal at p.pos (after the opening quote),
 // interning the result so repeated keys are only allocated once.
 func (p *jsonParser) parseObjectKey() unistring.String {
-	end, hasEscapes, hasNonAscii := p.scanString()
+	end, kind := p.scanString()
 	// A parse has only one input encoding. Compare the original bytes so
 	// even escaped keys and lone surrogates need decoding only on a miss.
 	var raw []byte
@@ -302,22 +332,42 @@ func (p *jsonParser) parseObjectKey() unistring.String {
 	} else {
 		raw = []byte(p.data[p.pos:end])
 	}
-	if key, ok := p.keys[string(raw)]; ok {
-		p.pos = end + 1
-		return key
+	// Compare the entire spelling before reusing a cached key.
+	var slot *jsonKey
+	if len(raw) != 0 {
+		hash := raw[0] + 4*raw[len(raw)-1] + byte(len(raw))
+		slot = &p.keyCache[int(hash)%len(p.keyCache)]
+		if slot.raw == string(raw) {
+			p.pos = end + 1
+			return slot.key
+		}
+		if slot.raw != "" {
+			slot = nil
+		}
+	}
+	if slot == nil {
+		if key, ok := p.keys[string(raw)]; ok {
+			p.pos = end + 1
+			return key
+		}
 	}
 	mapKey := string(raw)
 	var key unistring.String
-	if p.wide == nil && !hasEscapes && !hasNonAscii {
+	if kind == jsonStringASCII {
 		key = unistring.String(mapKey)
 		p.pos = end + 1
 	} else {
-		key = p.decodeString(end, hasEscapes, hasNonAscii).string()
+		key = p.decodeString(end, kind).string()
 	}
-	if p.keys == nil {
-		p.keys = make(map[string]unistring.String)
+	if slot != nil {
+		*slot = jsonKey{raw: mapKey, key: key}
+	} else {
+		if p.keys == nil {
+			p.keys = make(map[string]unistring.String)
+		}
+		p.keys[mapKey] = key
 	}
-	p.keys[mapKey] = key
+	p.keyCount++
 	return key
 }
 
@@ -326,8 +376,8 @@ func (p *jsonParser) parseString() String {
 	return p.decodeString(p.scanString())
 }
 
-func (p *jsonParser) decodeString(end int, hasEscapes, hasNonAscii bool) String {
-	if hasEscapes {
+func (p *jsonParser) decodeString(end int, kind jsonStringKind) String {
+	if kind == jsonStringEscaped {
 		return p.parseStringSlow(end)
 	}
 	start := p.pos
@@ -336,7 +386,7 @@ func (p *jsonParser) decodeString(end int, hasEscapes, hasNonAscii bool) String 
 		return StringFromUTF16(p.wide[start:end])
 	}
 	raw := p.data[start:end]
-	if !hasNonAscii {
+	if kind == jsonStringASCII {
 		return asciiString(strings.Clone(raw))
 	}
 	return newStringValue(raw)

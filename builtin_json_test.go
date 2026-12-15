@@ -116,6 +116,24 @@ func TestQuoteMalformedSurrogatePair(t *testing.T) {
 	testScript(`JSON.stringify("\uD800")`, asciiString(`"\ud800"`), t)
 }
 
+func TestJSONPlainASCIIPrefix(t *testing.T) {
+	vm := New()
+	parse, _ := AssertFunction(vm.Get("JSON").(*Object).Get("parse"))
+	stringify, _ := AssertFunction(vm.Get("JSON").(*Object).Get("stringify"))
+	prefix := strings.Repeat("abc", 100)
+	for _, suffix := range []string{"", "\x00", "\x1f", " ", "\"", "\\", "\x7f", "é", "😀\n"} {
+		want := prefix + suffix
+		quoted, err := stringify(nil, vm.ToValue(want))
+		if err != nil || !json.Valid([]byte(quoted.String())) {
+			t.Fatalf("stringify suffix %q: %v, %v", suffix, quoted, err)
+		}
+		got, err := parse(nil, vm.ToValue(quoted.String()))
+		if err != nil || got.String() != want {
+			t.Fatalf("parse suffix %q: %v, %v", suffix, got, err)
+		}
+	}
+}
+
 func TestEOFWrapping(t *testing.T) {
 	vm := New()
 
@@ -218,6 +236,15 @@ func TestJSONParseConformance(t *testing.T) {
 		keys["\ufffd"] === 3 && keys[""] === 5, "distinct and duplicate UTF-16 keys");
 	assert(JSON.stringify(keys, [low, new String(high), low]) === '{"\\udc00":2,"\\ud800":4}',
 		"UTF-16 keys in replacer list");
+
+	// Equal-length keys with matching first and last bytes share a cache slot.
+	const collided = JSON.parse('{"a0z":0,"a1z":1,"a2z":2,"a3z":3,"a4z":4,"a5z":5,"a6z":6,' +
+		'"a7z":7,"a8z":8,"a1z":10,"a\\u0030z":11,"":12,"2":13,"__proto__":14}');
+	assert(Object.keys(collided).join(",") === "2,a0z,a1z,a2z,a3z,a4z,a5z,a6z,a7z,a8z,,__proto__",
+		"key collisions and duplicate keys preserve enumeration order");
+	assert(collided.a0z === 11 && collided.a1z === 10 && collided.a2z === 2 && collided[""] === 12 &&
+		collided.__proto__ === 14 && Object.getPrototypeOf(collided) === Object.prototype,
+		"colliding keys keep distinct values and normal property semantics");
 
 	// syntax errors
 	assertThrowsSyntax(function() { JSON.parse('') }, "empty");
