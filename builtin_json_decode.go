@@ -3,6 +3,8 @@ package goja
 import (
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dop251/goja/unistring"
 )
@@ -89,7 +91,26 @@ func (p *jsonParser) errUnexpectedEnd() {
 }
 
 func (p *jsonParser) errUnexpectedToken(pos int) {
-	p.error("Unexpected token " + string(rune(p.at(pos))) + " in JSON at position " + strconv.Itoa(pos))
+	var tok rune
+	offset := pos
+	if p.wide != nil {
+		unit := p.wide[pos]
+		if isUTF16FirstSurrogate(unit) && pos+1 < len(p.wide) && isUTF16SecondSurrogate(p.wide[pos+1]) {
+			tok = utf16.DecodeRune(rune(unit), rune(p.wide[pos+1]))
+		} else {
+			tok = rune(unit)
+		}
+	} else {
+		tok, _ = utf8.DecodeRuneInString(p.data[pos:])
+		offset = 0
+		for _, r := range p.data[:pos] {
+			offset++
+			if r > 0xFFFF {
+				offset++
+			}
+		}
+	}
+	p.error("Unexpected token " + string(tok) + " in JSON at position " + strconv.Itoa(offset))
 }
 
 func (p *jsonParser) skipWS() {

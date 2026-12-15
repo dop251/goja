@@ -147,6 +147,35 @@ func TestEOFWrapping(t *testing.T) {
 	}
 }
 
+func TestJSONParseUnexpectedTokenUnicode(t *testing.T) {
+	vm := New()
+	parse, _ := AssertFunction(vm.Get("JSON").(*Object).Get("parse"))
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{`["😀", "0123456789", é]`, "Unexpected token é in JSON at position 21"},
+		{`["0123456789abcdef", 😀]`, "Unexpected token 😀 in JSON at position 21"},
+	}
+	for _, tc := range cases {
+		imported := vm.ToValue(tc.input)
+		if _, ok := imported.(*importedString); !ok {
+			t.Fatalf("expected *importedString for %q, got %T", tc.input, imported)
+		}
+		_, importedErr := parse(nil, imported)
+		_, nativeErr := parse(nil, newStringValue(tc.input))
+		if importedErr == nil || nativeErr == nil {
+			t.Fatalf("expected SyntaxError for %q: imported=%v native=%v", tc.input, importedErr, nativeErr)
+		}
+		if !strings.Contains(importedErr.Error(), tc.want) {
+			t.Fatalf("imported error = %q, want substring %q", importedErr.Error(), tc.want)
+		}
+		if importedErr.Error() != nativeErr.Error() {
+			t.Fatalf("error mismatch: imported=%q native=%q", importedErr.Error(), nativeErr.Error())
+		}
+	}
+}
+
 type testMarshalJSONErrorStruct struct {
 	e error
 }
