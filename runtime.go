@@ -2601,6 +2601,27 @@ func (r *Runtime) SetMaxCallStackSize(size int) {
 	r.vm.maxCallStackSize = size
 }
 
+// SetMaxStringLength sets the maximum length, in UTF-16 code units, of a string built by the + operator,
+// a template literal, String.prototype.concat, String.prototype.padStart, String.prototype.padEnd,
+// String.prototype.repeat or Array.prototype.join. When an operation would build a longer string, a RangeError
+// ("Invalid string length") is thrown before the string is allocated. Array.prototype.join builds its result
+// element by element, so it can allocate up to the limit before it throws. This is useful to bound the memory a script
+// can allocate with a loop such as s = s + s, which doubles the length of a string on every iteration.
+// The default value is math.MaxInt, which means no limit.
+// This method (as the rest of the Set* methods) is not safe for concurrent use and may only be called
+// from the vm goroutine or when the vm is not running.
+func (r *Runtime) SetMaxStringLength(length int) {
+	r.vm.maxStringLength = length
+}
+
+// checkStringLength throws a RangeError if a string of the given length exceeds the limit set by SetMaxStringLength.
+// A negative length is the result of an integer overflow and is refused as well.
+func (r *Runtime) checkStringLength(length int) {
+	if length < 0 || length > r.vm.maxStringLength {
+		panic(r.newError(r.getRangeError(), "Invalid string length"))
+	}
+}
+
 // New is an equivalent of the 'new' operator allowing to call it directly from Go.
 func (r *Runtime) New(construct Value, args ...Value) (o *Object, err error) {
 	err = r.try(func() {

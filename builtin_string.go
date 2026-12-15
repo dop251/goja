@@ -234,9 +234,17 @@ func (r *Runtime) stringproto_codePointAt(call FunctionCall) Value {
 func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 	r.checkObjectCoercible(call.This)
 	strs := make([]String, len(call.Arguments)+1)
-	a, u := devirtualizeString(call.This.toString())
+	strs[0] = call.This.toString()
+	totalLen := strs[0].Length()
+	for i, arg := range call.Arguments {
+		strs[i+1] = arg.toString()
+		totalLen += strs[i+1].Length()
+	}
+	// Check the total before any operand is flattened, so that a rope over the limit is never copied.
+	r.checkStringLength(totalLen)
+	a, u := devirtualizeString(strs[0])
 	allAscii := true
-	totalLen := 0
+	totalLen = 0
 	if u == nil {
 		strs[0] = a
 		totalLen = len(a)
@@ -245,8 +253,8 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 		totalLen = u.Length()
 		allAscii = false
 	}
-	for i, arg := range call.Arguments {
-		a, u := devirtualizeString(arg.toString())
+	for i := range call.Arguments {
+		a, u := devirtualizeString(strs[i+1])
 		if u != nil {
 			allAscii = false
 			totalLen += u.Length()
@@ -511,6 +519,7 @@ func (r *Runtime) _stringPad(call FunctionCall, start bool) Value {
 		fillerAscii = " "
 		filler = fillerAscii
 	}
+	r.checkStringLength(toIntStrict(maxLength))
 	remaining := toIntStrict(maxLength - stringLength)
 	if fillerUnicode == nil && strUnicode == nil {
 		fl := fillerAscii.Length()
@@ -574,6 +583,7 @@ func (r *Runtime) stringproto_repeat(call FunctionCall) Value {
 		return stringEmpty
 	}
 	num := toIntStrict(numInt)
+	r.checkStringLength(safeMul(s.Length(), num))
 	a, u := devirtualizeString(s)
 	if u == nil {
 		var sb strings.Builder

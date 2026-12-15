@@ -208,17 +208,23 @@ func (r *Runtime) arrayproto_join(call FunctionCall) Value {
 	}
 
 	var buf StringBuilder
+	length := 0
+	write := func(s String) {
+		length += s.Length()
+		r.checkStringLength(length)
+		buf.WriteString(s)
+	}
 
 	element0 := o.self.getIdx(valueInt(0), nil)
 	if element0 != nil && element0 != _undefined && element0 != _null {
-		buf.WriteString(element0.toString())
+		write(element0.toString())
 	}
 
 	for i := 1; i < l; i++ {
-		buf.WriteString(sep)
+		write(sep)
 		element := o.self.getIdx(valueInt(int64(i)), nil)
 		if element != nil && element != _undefined && element != _null {
-			buf.WriteString(element.toString())
+			write(element.toString())
 		}
 	}
 
