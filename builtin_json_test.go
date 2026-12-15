@@ -3,15 +3,12 @@ package goja
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/dop251/goja/unistring"
 )
 
 func TestJSONMarshalObject(t *testing.T) {
@@ -247,49 +244,37 @@ func TestJSONParseDepthLimit(t *testing.T) {
 	}
 }
 
-func TestJSONParsedObjectShapes(t *testing.T) {
+func TestJSONParsedObjectStorage(t *testing.T) {
 	vm := New()
-	value, err := vm.RunString(`JSON.parse('[{"a":1,"b":2},{"a":3,"b":4},{"b":5,"a":6}]')`)
+	parsed := vm.parseJSON(`{"a":1,"b":2}`).(*Object)
+	ordinary, err := vm.RunString(`({a: 3, b: 4})`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	array := value.(*Object)
-	first := array.self.getIdx(0, nil).(*Object)
-	second := array.self.getIdx(1, nil).(*Object)
-	third := array.self.getIdx(2, nil).(*Object)
-	firstImpl, ok := first.self.(*jsonObject)
+	tiny, ok := parsed.self.(*tinyObject)
 	if !ok {
-		t.Fatalf("expected compact JSON object, got %T", first.self)
+		t.Fatalf("expected tinyObject, got %T", parsed.self)
 	}
-	secondImpl, ok := second.self.(*jsonObject)
-	if !ok {
-		t.Fatalf("expected compact JSON object, got %T", second.self)
-	}
-	thirdImpl, ok := third.self.(*jsonObject)
-	if !ok {
-		t.Fatalf("expected compact JSON object, got %T", third.self)
-	}
-	if firstImpl.shape != secondImpl.shape {
-		t.Fatal("objects with the same ordered keys did not share a shape")
-	}
-	if firstImpl.shape == thirdImpl.shape {
-		t.Fatal("objects with different key order unexpectedly shared a shape")
+	if other, ok := ordinary.(*Object).self.(*tinyObject); !ok || other.class != tiny.class {
+		t.Fatal("parsed object and object literal did not share a class")
 	}
 
-	if err := first.Set("a", 10); err != nil {
+	if err := parsed.Set("c", 5); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := first.self.(*jsonObject); !ok {
-		t.Fatal("replacing an existing value materialized the object")
+	if parsed.self != tiny {
+		t.Fatal("adding a third data property should keep the tinyObject")
 	}
-	if err := first.Set("c", 20); err != nil {
+	if err := parsed.Set("0", 42); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := first.self.(*baseObject); !ok {
-		t.Fatalf("adding a property did not materialize the object: %T", first.self)
+	if _, ok := parsed.self.(*baseObject); !ok || parsed.Get("c").ToInteger() != 5 {
+		t.Fatal("adding an index should preserve properties on a baseObject")
 	}
-	if got := first.Get("a").ToInteger(); got != 10 {
-		t.Fatalf("existing property was not preserved: %d", got)
+
+	wide := vm.parseJSON(`{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":9,"a":10}`).(*Object)
+	if _, ok := wide.self.(*baseObject); !ok || wide.Get("a").ToInteger() != 10 || len(wide.Keys()) != 9 {
+		t.Fatal("wide object did not preserve the last value of a duplicate key")
 	}
 }
 
@@ -352,6 +337,30 @@ func TestJSONParsedObjectMutationSemantics(t *testing.T) {
 	});
 	assert(replaced === '{"a":1,"c":9}', "replacer mutation snapshot");
 
+	// Replacing the last property can change a tiny object's class without
+	// changing its size. The original name now resolves on the prototype.
+	let small = JSON.parse('{"a":1,"b":2}');
+	Object.setPrototypeOf(small, {b: 3});
+	let changed = JSON.stringify(small, function(key, value) {
+		if (key === "a") {
+			delete this.b;
+			this.c = 4;
+		}
+		return value;
+	});
+	assert(changed === '{"a":1,"b":3}', "last property replaced during stringify");
+
+	let indexed = JSON.parse('{"0":0,"a":1,"b":2,"c":3}');
+	Object.defineProperty(indexed, "b", {enumerable: false});
+	Object.defineProperty(indexed, "a", {
+		get() {
+			Object.defineProperty(this, "b", {enumerable: true});
+			Object.defineProperty(this, "c", {enumerable: false, value: 4});
+			return 1;
+		}
+	});
+	assert(JSON.stringify(indexed) === '{"0":0,"a":1,"c":4}', "enumerability snapshot");
+
 	let iterated = JSON.parse('{"a":1,"b":2,"c":3}');
 	let seen = [];
 	for (let key in iterated) {
@@ -363,6 +372,14 @@ func TestJSONParsedObjectMutationSemantics(t *testing.T) {
 	}
 	assert(seen.join(",") === "a,c", "iteration mutation snapshot");
 
+	let shortened = JSON.parse('{"a":1,"b":2}');
+	seen = [];
+	for (let key in shortened) {
+		seen.push(key);
+		delete shortened.b;
+	}
+	assert(seen.join(",") === "a", "iteration after deleting the last property");
+
 	let spaced = JSON.stringify({a: {}, b: {c: 1}}, null, 2);
 	assert(spaced === '{\n  "a": {},\n  "b": {\n    "c": 1\n  }\n}', "empty object indentation");
 
@@ -373,27 +390,6 @@ func TestJSONParsedObjectMutationSemantics(t *testing.T) {
 	}
 	`
 	testScript(script, _undefined, t)
-}
-
-func TestJSONShapeCacheBound(t *testing.T) {
-	parser := jsonParser{}
-	var first *jsonShape
-	for i := range maxJSONShapes {
-		pairs := []jsonPair{{key: unistring.String(fmt.Sprintf("key-%d", i)), value: valueTrue}}
-		shape := parser.shapeFor(pairs)
-		if shape == nil {
-			t.Fatalf("shape cache reached its limit early at %d", i)
-		}
-		if i == 0 {
-			first = shape
-		}
-	}
-	if got := parser.shapeFor([]jsonPair{{key: "key-0", value: valueFalse}}); got != first {
-		t.Fatal("cached shape was not reused after reaching the limit")
-	}
-	if got := parser.shapeFor([]jsonPair{{key: "one-too-many", value: valueTrue}}); got != nil {
-		t.Fatal("new shape was cached after reaching the limit")
-	}
 }
 
 func BenchmarkJSONStringify(b *testing.B) {

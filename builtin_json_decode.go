@@ -1,8 +1,6 @@
 package goja
 
 import (
-	"encoding/binary"
-	"hash/maphash"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -11,8 +9,6 @@ import (
 )
 
 const maxJSONParseDepth = 10000
-
-const maxJSONShapes = 4096
 
 type jsonPair struct {
 	key   unistring.String
@@ -26,10 +22,6 @@ type jsonParser struct {
 	depth int
 	keys  map[string]unistring.String
 
-	shapeSeed  maphash.Seed
-	shapes     map[uint64]*jsonShape
-	shapeCount int
-
 	// reusable scratch stacks shared across nesting levels
 	pairs    []jsonPair
 	elements []Value
@@ -42,7 +34,6 @@ func (r *Runtime) parseJSON(data string) Value {
 	if p.pos < len(p.data) {
 		p.errUnexpectedToken(p.pos)
 	}
-	p.clearShapeLinks()
 	return v
 }
 
@@ -170,122 +161,26 @@ func (p *jsonParser) parseObject() *Object {
 	}
 }
 
-func compactJSONPairs(pairs []jsonPair) []jsonPair {
-	unique := pairs[:0]
-	if len(pairs) <= 16 {
-		for _, pair := range pairs {
-			found := false
-			for i := range unique {
-				if unique[i].key == pair.key {
-					unique[i].value = pair.value
-					found = true
-					break
-				}
-			}
-			if !found {
-				unique = append(unique, pair)
-			}
-		}
-		return unique
-	}
-
-	indices := make(map[unistring.String]int, len(pairs))
-	for _, pair := range pairs {
-		if index, exists := indices[pair.key]; exists {
-			unique[index].value = pair.value
-		} else {
-			indices[pair.key] = len(unique)
-			unique = append(unique, pair)
-		}
-	}
-	return unique
-}
-
-func (p *jsonParser) shapeFor(pairs []jsonPair) *jsonShape {
-	if p.shapes == nil {
-		p.shapeSeed = maphash.MakeSeed()
-		p.shapes = make(map[uint64]*jsonShape)
-	}
-
-	var hasher maphash.Hash
-	hasher.SetSeed(p.shapeSeed)
-	var size [4]byte
-	for _, pair := range pairs {
-		binary.LittleEndian.PutUint32(size[:], uint32(len(pair.key)))
-		_, _ = hasher.Write(size[:])
-		_, _ = hasher.WriteString(string(pair.key))
-	}
-	hash := hasher.Sum64()
-	for shape := p.shapes[hash]; shape != nil; shape = shape.hashNext {
-		if len(shape.keys) != len(pairs) {
-			continue
-		}
-		match := true
-		for i, pair := range pairs {
-			if shape.keys[i] != pair.key {
-				match = false
-				break
-			}
-		}
-		if match {
-			return shape
-		}
-	}
-
-	if p.shapeCount >= maxJSONShapes {
-		return nil
-	}
-	keys := make([]unistring.String, len(pairs))
-	for i, pair := range pairs {
-		keys[i] = pair.key
-	}
-	shape := newJSONShape(keys)
-	shape.hashNext = p.shapes[hash]
-	p.shapes[hash] = shape
-	p.shapeCount++
-	return shape
-}
-
-func (p *jsonParser) clearShapeLinks() {
-	for _, head := range p.shapes {
-		for shape := head; shape != nil; {
-			next := shape.hashNext
-			shape.hashNext = nil
-			shape = next
-		}
-	}
-}
-
-// makeObject builds a shape-backed plain object. If the per-parse cache has
-// reached its bound, previously unseen layouts use the ordinary representation.
 func (p *jsonParser) makeObject(pairs []jsonPair) *Object {
-	pairs = compactJSONPairs(pairs)
-	if shape := p.shapeFor(pairs); shape != nil {
-		values := make([]Value, len(pairs))
-		for i, pair := range pairs {
-			values[i] = pair.value
-		}
-		return p.r.newJSONObject(shape, values)
+	// Repeated keys can make the number of pairs much larger than the
+	// property count. The parser's interned keys give another upper bound.
+	size := min(len(pairs), len(p.keys))
+	var obj *Object
+	if size <= tinyObjectMaxProps {
+		tiny := p.r.newTinyObject(p.r.global.ObjectPrototype)
+		tiny.values = make([]Value, 0, size)
+		obj = tiny.val
+	} else {
+		base := p.r.newBaseObject(p.r.global.ObjectPrototype, classObject)
+		base.values = make(map[unistring.String]Value, size)
+		base.propNames = make([]unistring.String, 0, size)
+		obj = base.val
 	}
-
-	object := &Object{runtime: p.r}
-	mapSize := 0
-	if len(pairs) > 8 {
-		mapSize = len(pairs)
+	for _, pair := range pairs {
+		// An indexed key can switch obj.self from tinyObject to baseObject.
+		obj.self._putProp(pair.key, pair.value, true, true, true)
 	}
-	self := &baseObject{
-		class:      classObject,
-		val:        object,
-		prototype:  p.r.global.ObjectPrototype,
-		extensible: true,
-		values:     make(map[unistring.String]Value, mapSize),
-		propNames:  make([]unistring.String, 0, len(pairs)),
-	}
-	object.self = self
-	for i := range pairs {
-		self._putProp(pairs[i].key, pairs[i].value, true, true, true)
-	}
-	return object
+	return obj
 }
 
 func (p *jsonParser) parseArray() *Object {

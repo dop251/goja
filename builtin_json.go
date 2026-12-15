@@ -423,20 +423,39 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 	}
 
 	if ctx.propertyList == nil {
-		if compact, ok := object.self.(*jsonObject); ok {
-			shape := compact.shape
-			for i := range shape.keys {
-				slot := shape.orderedSlot(i)
-				name := shape.keys[slot]
+		// Snapshot enumerable names before getters, toJSON or a replacer can
+		// change the object. Read each value only when its turn arrives.
+		switch o := object.self.(type) {
+		case *tinyObject:
+			var names [tinyObjectMaxProps]unistring.String
+			class := o.class
+			n := copy(names[:], (*class.keys)[:class.keysLen])
+			for i, name := range names[:n] {
 				var value Value
-				if current, ok := object.self.(*jsonObject); ok && current == compact && current.shape == shape {
-					value = current.values[slot]
+				if object.self == o && o.class == class {
+					value = o.values[i]
 				} else {
 					value = object.self.getStr(name, nil)
 				}
 				writeProperty(name, jsonStringifyRawKey(name), nilSafe(value))
 			}
-		} else {
+		case *baseObject:
+			o.ensurePropOrder()
+			var local [16]unistring.String
+			names := local[:0]
+			if len(o.propNames) > cap(names) {
+				names = make([]unistring.String, 0, len(o.propNames))
+			}
+			for _, name := range o.propNames {
+				if prop, ok := o.values[name].(*valueProperty); ok && !prop.enumerable {
+					continue
+				}
+				names = append(names, name)
+			}
+			for _, name := range names {
+				writeProperty(name, jsonStringifyRawKey(name), nilSafe(object.self.getStr(name, nil)))
+			}
+		default:
 			for _, name := range object.self.stringKeys(false, nil) {
 				writeProperty(name.string(), jsonStringifyValueKey(name), nilSafe(object.get(name, nil)))
 			}

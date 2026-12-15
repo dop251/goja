@@ -468,15 +468,18 @@ func (o *tinyObject) hasInstance(Value) bool {
 }
 
 type tinyObjectPropIter struct {
-	o    *tinyObject
-	keys []unistring.String
-	i    int
+	o     *tinyObject
+	class *tinyClass
+	i     int
 }
 
 func (i *tinyObjectPropIter) next() (propIterItem, iterNextFunc) {
-	if i.o.val.self != i.o { // object was deoptimised
-		for i.i < len(i.keys) {
-			name := i.keys[i.i]
+	// Deleting the last property can change the class without deoptimising
+	// the object. Only the original class guarantees matching value slots.
+	keys := (*i.class.keys)[:i.class.keysLen]
+	if i.o.val.self != i.o || i.o.class != i.class {
+		for i.i < len(keys) {
+			name := keys[i.i]
 			value := i.o.val.self.getOwnPropStr(name)
 			i.i++
 			if value != nil {
@@ -486,8 +489,8 @@ func (i *tinyObjectPropIter) next() (propIterItem, iterNextFunc) {
 		return propIterItem{}, nil
 	}
 
-	if i.i < len(i.keys) {
-		name := i.keys[i.i]
+	if i.i < len(keys) {
+		name := keys[i.i]
 		value := i.o.values[i.i]
 		i.i++
 		return propIterItem{name: stringValueFromRaw(name), value: value}, i.next
@@ -497,8 +500,8 @@ func (i *tinyObjectPropIter) next() (propIterItem, iterNextFunc) {
 
 func (o *tinyObject) iterateStringKeys() iterNextFunc {
 	return (&tinyObjectPropIter{
-		o:    o,
-		keys: (*o.class.keys)[:o.class.keysLen],
+		o:     o,
+		class: o.class,
 	}).next
 }
 
