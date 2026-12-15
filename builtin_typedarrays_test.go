@@ -1010,3 +1010,28 @@ func TestDataViewLengthOverflow32Bit(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestTypedArrayCopyWithinStaysInView(t *testing.T) {
+	const SCRIPT = `
+	const buf = new ArrayBuffer(8);
+	const all = new Uint8Array(buf);
+	all.set([1, 2, 3, 4, 5, 6, 7, 8]);
+	new Uint8Array(buf, 0, 4).copyWithin(2, 0);
+	assert(compareArray(all, [1, 2, 1, 2, 5, 6, 7, 8]), "Uint8Array");
+
+	const buf2 = new ArrayBuffer(16);
+	const all2 = new Uint8Array(buf2);
+	all2.set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+	new Uint16Array(buf2, 2, 3).copyWithin(1, 0);
+	assert(compareArray(all2, [1, 2, 3, 4, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16]), "Uint16Array with offset");
+
+	// count is 0, so a detached buffer must not cause a TypeError
+	const ta = new Uint8Array(4);
+	assert.sameValue(ta.copyWithin({valueOf() { ta.buffer.transfer(); return 4; }}, 0), ta, "count is 0");
+	const ta1 = new Uint8Array(4);
+	assert.throws(TypeError, () => {
+		ta1.copyWithin(0, {valueOf() { ta1.buffer.transfer(); return 1; }});
+	}, "count is greater than 0");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
