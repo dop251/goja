@@ -479,45 +479,70 @@ func (a *templatedArrayObject) setOwnStr(name unistring.String, value Value, thr
 		}
 		return a.setLength(a.val.runtime.toLengthUint32(value), throw)
 	}
-	if !a.templatedObject.setOwnStr(name, value, throw) {
-		return false
-	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a.setIdx(idx, name, value, throw)
 	}
-	return true
+	return a.templatedObject.setOwnStr(name, value, throw)
 }
 
 func (a *templatedArrayObject) setOwnIdx(p valueInt, v Value, throw bool) bool {
-	if !a.templatedObject.setOwnStr(p.string(), v, throw) {
-		return false
-	}
 	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a.setIdx(idx, p.string(), v, throw)
 	}
-	return true
+	return a.templatedObject.setOwnStr(p.string(), v, throw)
+}
+
+func (a *templatedArrayObject) setIdx(idx uint32, name unistring.String, v Value, throw bool) bool {
+	if idx >= a.length {
+		// There is no own property at idx, so the assignment is either handled by the prototype chain
+		// or it creates a new property, which is not allowed if 'length' is not writable.
+		if !a.lenWritable {
+			if proto := a.proto(); proto != nil {
+				if res, handled := proto.self.setForeignStr(name, v, a.val, throw); handled {
+					return res
+				}
+			}
+			a.val.runtime.typeErrorResult(throw, "Cannot add property %s, length is not writable", name)
+			return false
+		}
+		if !a.templatedObject.setOwnStr(name, v, throw) {
+			return false
+		}
+		// The assignment may have been handled by a setter in the prototype chain.
+		if a.templatedObject.hasOwnPropertyStr(name) {
+			a._setOwnIdx(idx)
+		}
+		return true
+	}
+	return a.templatedObject.setOwnStr(name, v, throw)
 }
 
 func (a *templatedArrayObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	if name == "length" {
 		return a.val.runtime.defineArrayLength(a.length, &a.lenWritable, descr, a.setLength, throw)
 	}
-	if !a.templatedObject.defineOwnPropertyStr(name, descr, throw) {
-		return false
-	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a.defineIdx(idx, name, descr, throw)
 	}
-	return true
+	return a.templatedObject.defineOwnPropertyStr(name, descr, throw)
 }
 
 func (a *templatedArrayObject) defineOwnPropertyIdx(p valueInt, desc PropertyDescriptor, throw bool) bool {
-	if !a.templatedObject.defineOwnPropertyStr(p.string(), desc, throw) {
+	if idx := toIdx(p); idx != math.MaxUint32 {
+		return a.defineIdx(idx, p.string(), desc, throw)
+	}
+	return a.templatedObject.defineOwnPropertyStr(p.string(), desc, throw)
+}
+
+func (a *templatedArrayObject) defineIdx(idx uint32, name unistring.String, desc PropertyDescriptor, throw bool) bool {
+	if idx >= a.length && !a.lenWritable {
+		a.val.runtime.typeErrorResult(throw, "Cannot define property %s, length is not writable", name)
 		return false
 	}
-	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+	if !a.templatedObject.defineOwnPropertyStr(name, desc, throw) {
+		return false
 	}
+	a._setOwnIdx(idx)
 	return true
 }
 
