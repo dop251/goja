@@ -431,6 +431,8 @@ func (a *sparseArrayObject) deleteStr(name unistring.String, throw bool) bool {
 		return a._deleteIdxProp(idx, throw)
 	}
 	if name == "length" {
+		// 'length' is non-configurable
+		a.val.runtime.typeErrorResult(throw, "Cannot delete property '%s' of %s", name, a.val.runtime.objectproto_toString(FunctionCall{This: a.val}))
 		return false
 	}
 	return a.baseObject.deleteStr(name, throw)

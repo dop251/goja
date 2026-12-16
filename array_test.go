@@ -41,6 +41,42 @@ func TestArrayCanonicalIndex(t *testing.T) {
 	testScript(SCRIPT, _undefined, t)
 }
 
+func TestArrayDeleteLengthStrict(t *testing.T) {
+	const SCRIPT = `
+	function check(label, a) {
+		var len = a.length;
+		if (delete a.length !== false) {
+			throw new Error(label + ": sloppy delete");
+		}
+		if (Reflect.deleteProperty(a, "length") !== false) {
+			throw new Error(label + ": Reflect.deleteProperty");
+		}
+		var thrown = false;
+		try {
+			(function() {
+				"use strict";
+				delete a.length;
+			})();
+		} catch (e) {
+			thrown = e instanceof TypeError;
+		}
+		if (!thrown) {
+			throw new Error(label + ": no TypeError");
+		}
+		if (a.length !== len) {
+			throw new Error(label + ": length changed");
+		}
+	}
+
+	check("dense", [1, 2, 3]);
+	var sparse = [];
+	sparse[100000] = 1;
+	check("sparse", sparse);
+	`
+
+	testScript(SCRIPT, _undefined, t)
+}
+
 func BenchmarkArrayGetStr(b *testing.B) {
 	b.StopTimer()
 	r := New()
