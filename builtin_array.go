@@ -1601,13 +1601,15 @@ func (r *Runtime) arrayIterProto_next(call FunctionCall) Value {
 	panic(r.NewTypeError("Method Array Iterator.prototype.next called on incompatible receiver %s", r.objectproto_toString(FunctionCall{This: thisObj})))
 }
 
-// The 'length' property is handled by templatedArrayObject, it must not be part of the template.
+// The 'length' property is handled by templatedArrayObject, but it must be present in the template
+// so that it appears in the correct position in the property order.
 func createArrayProtoTemplate() *objectTemplate {
 	t := newObjectTemplate()
 	t.protoFactory = func(r *Runtime) *Object {
 		return r.global.ObjectPrototype
 	}
 
+	t.putStr("length", func(r *Runtime) Value { return valueProp(_positiveZero, true, false, false) })
 	t.putStr("constructor", func(r *Runtime) Value { return valueProp(r.getArray(), true, false, true) })
 
 	t.putStr("at", func(r *Runtime) Value { return r.methodProp(r.arrayproto_at, "at", 1) })

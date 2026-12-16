@@ -379,6 +379,81 @@ func TestArrayProto(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArrayProtoOwnKeysLength(t *testing.T) {
+	const SCRIPT = `
+	assert(Reflect.ownKeys(Array.prototype).includes("length"), "Reflect.ownKeys");
+	assert(Reflect.ownKeys(new Proxy(Array.prototype, {})).includes("length"), "Proxy without ownKeys trap");
+	assert.sameValue(Reflect.ownKeys(Array.prototype).length, Object.getOwnPropertyNames(Array.prototype).length + Object.getOwnPropertySymbols(Array.prototype).length);
+	Array.prototype[2] = 1;
+	Array.prototype[0] = 1;
+	assert(compareArray(Reflect.ownKeys(Array.prototype).slice(0, 3), ["0", "2", "length"]), "Reflect.ownKeys order");
+	assert(compareArray(Object.getOwnPropertyNames(Array.prototype).slice(0, 3), ["0", "2", "length"]), "Object.getOwnPropertyNames order");
+	assert(compareArray(Object.keys(Object.getOwnPropertyDescriptors(Array.prototype)).slice(0, 3), ["0", "2", "length"]), "Object.getOwnPropertyDescriptors order");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayProtoOwnKeysLengthBeforeEnumeration(t *testing.T) {
+	const SCRIPT = `
+	Array.prototype[5] = 1;
+	Array.prototype[0] = 1;
+	let keys = Reflect.ownKeys(Array.prototype);
+	assert.sameValue(keys.filter(k => k === "length").length, 1, "'length' must appear exactly once");
+	assert(compareArray(keys.slice(0, 3), ["0", "5", "length"]), "index order");
+
+	Object.defineProperty(Array.prototype, "0", {value: 2, configurable: true});
+	keys = Reflect.ownKeys(Array.prototype);
+	assert.sameValue(keys.filter(k => k === "0").length, 1, "redefined index must appear exactly once");
+	assert(compareArray(keys.slice(0, 3), ["0", "5", "length"]), "index order after redefinition");
+
+	Object.defineProperty(Array.prototype, "3", {value: 3, configurable: true});
+	keys = Reflect.ownKeys(Array.prototype);
+	assert.sameValue(keys.filter(k => k === "3").length, 1, "defined index must appear exactly once");
+	assert(compareArray(keys.slice(0, 4), ["0", "3", "5", "length"]), "index order after definition");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayProtoNonWritableLength(t *testing.T) {
+	const SCRIPT = `
+	Object.defineProperty(Array.prototype, "length", {writable: false});
+	assert.throws(TypeError, () => {
+		"use strict";
+		Array.prototype[0] = 1;
+	}, "strict assignment");
+	Array.prototype[1] = 1;
+	assert.sameValue(Reflect.set(Array.prototype, "2", 1), false, "Reflect.set");
+	assert.throws(TypeError, () => {
+		Object.defineProperty(Array.prototype, "3", {value: 1, configurable: true});
+	}, "Object.defineProperty");
+	assert.sameValue(Reflect.defineProperty(Array.prototype, "4", {value: 1, configurable: true}), false, "Reflect.defineProperty");
+	for (let i = 0; i <= 4; i++) {
+		assert.sameValue(Object.prototype.hasOwnProperty.call(Array.prototype, i), false, "property " + i);
+	}
+	assert.sameValue(Array.prototype.length, 0, "length");
+
+	let setterValue;
+	Object.defineProperty(Object.prototype, "5", {set(v) { setterValue = v; }, configurable: true});
+	Array.prototype[5] = 42;
+	assert.sameValue(setterValue, 42, "setter in the prototype chain is called");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayProtoIndexSetterDoesNotChangeLength(t *testing.T) {
+	const SCRIPT = `
+	let setterValue;
+	Object.defineProperty(Object.prototype, "10", {set(v) { setterValue = v; }, configurable: true});
+	Array.prototype[10] = 1;
+	assert.sameValue(setterValue, 1, "setter is called");
+	assert.sameValue(Object.prototype.hasOwnProperty.call(Array.prototype, 10), false, "no own property");
+	assert.sameValue(Array.prototype.length, 0, "length");
+	Array.prototype[2] = 1;
+	assert.sameValue(Array.prototype.length, 3, "length after adding a property");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestArrayToSpliced(t *testing.T) {
 	const SCRIPT = `
 	const a = [1, 2, 3];

@@ -42,8 +42,6 @@ type templatedFuncObject struct {
 // uses Array.prototype as an actual array.
 type templatedArrayObject struct {
 	templatedObject
-	length      uint32
-	lenWritable bool
 }
 
 func newObjectTemplate() *objectTemplate {
@@ -386,7 +384,6 @@ func (r *Runtime) newTemplatedArrayObject(tmpl *objectTemplate, obj *Object) *te
 			},
 			tmpl: tmpl,
 		},
-		lenWritable: true,
 	}
 	obj.self = o
 	o.init()
@@ -394,10 +391,16 @@ func (r *Runtime) newTemplatedArrayObject(tmpl *objectTemplate, obj *Object) *te
 }
 
 func (a *templatedArrayObject) getLengthProp() *valueProperty {
-	return &valueProperty{
-		value:    intToValue(int64(a.length)),
-		writable: a.lenWritable,
+	if prop, ok := a.values["length"].(*valueProperty); ok {
+		return prop
 	}
+	prop := &valueProperty{
+		value:    _positiveZero,
+		writable: true,
+	}
+	a._prepareValues()
+	a.values["length"] = prop
+	return prop
 }
 
 func (a *templatedArrayObject) getOwnPropStr(p unistring.String) Value {
@@ -409,14 +412,22 @@ func (a *templatedArrayObject) getOwnPropStr(p unistring.String) Value {
 
 func (a *templatedArrayObject) getStr(name unistring.String, receiver Value) Value {
 	if name == "length" {
-		return intToValue(int64(a.length))
+		prop, _ := a.values["length"].(*valueProperty)
+		if prop != nil {
+			return prop.value
+		}
+		return _positiveZero
 	}
 	return a.templatedObject.getStr(name, receiver)
 }
 
 func (a *templatedArrayObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
 	if name == "length" {
-		return intToValue(int64(a.length)), true
+		prop, _ := a.values["length"].(*valueProperty)
+		if prop != nil {
+			return prop.value, true
+		}
+		return _positiveZero, true
 	}
 	return a.templatedObject.hasAndGetStr(name, receiver)
 }
@@ -428,31 +439,52 @@ func (a *templatedArrayObject) hasOwnPropertyStr(p unistring.String) bool {
 	return a.templatedObject.hasOwnPropertyStr(p)
 }
 
-// 'length' is not part of the template, it's a virtual property, hence it has to be handled here.
 func (a *templatedArrayObject) deleteStr(name unistring.String, throw bool) bool {
 	if name == "length" {
 		// 'length' is non-configurable
-		return a.checkDelete(name, a.getLengthProp(), throw)
+		a.val.runtime.typeErrorResult(throw, "Cannot delete property '%s' of %s", name, a.val.runtime.objectproto_toString(FunctionCall{This: a.val}))
+		return false
 	}
 	return a.templatedObject.deleteStr(name, throw)
 }
 
-func (a *templatedArrayObject) _setOwnIdx(idx uint32) {
-	if idx >= a.length {
-		a.length = idx + 1
+func (a *templatedArrayObject) _setOwnIdx(idx uint32, name unistring.String, v Value, throw bool) bool {
+	lenProp := a.getLengthProp()
+	curLen := toUint32(lenProp.value)
+	if idx < curLen {
+		return a.templatedObject.setOwnStr(name, v, throw)
 	}
-}
-
-func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
-	if l == a.length {
-		return true
+	// There is no own property at idx, so the assignment is either handled by the prototype chain
+	// or it creates a new property, which is not allowed if 'length' is not writable.
+	if proto := a.proto(); proto != nil {
+		if res, handled := proto.self.setForeignStr(name, v, a.val, throw); handled {
+			return res
+		}
 	}
-	if !a.lenWritable {
-		a.val.runtime.typeErrorResult(throw, "length is not writable")
+	if !a.extensible {
+		a.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
 		return false
 	}
+	if !lenProp.writable {
+		a.val.runtime.typeErrorResult(throw, "Cannot add property %s, length is not writable", name)
+		return false
+	}
+	lenProp.value = intToValue(int64(idx) + 1)
+	// values are prepared because getLengthProp() was called earlier
+	a.values[name] = v
+	a.materialisePropNames()
+	names := copyNamesIfNeeded(a.propNames, 1)
+	a.propNames = append(names, name)
+	return true
+}
+
+func (a *templatedArrayObject) setLengthWithProp(lenProp *valueProperty, l uint32, throw bool) bool {
+	curLen := toUint32(lenProp.value)
+	if l == curLen {
+		return true
+	}
 	ret := true
-	if l < a.length {
+	if l < curLen {
 		a.materialisePropNames()
 		a.fixPropOrder()
 		i := sort.Search(a.idxPropCount, func(idx int) bool {
@@ -466,71 +498,88 @@ func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
 			}
 		}
 	}
-	a.length = l
+	lenProp.value = intToValue(int64(l))
 	return ret
+}
+
+func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
+	lenProp := a.getLengthProp()
+	if !lenProp.writable {
+		a.val.runtime.typeErrorResult(throw, "length is not writable")
+		return false
+	}
+	return a.setLengthWithProp(lenProp, l, throw)
 }
 
 func (a *templatedArrayObject) setOwnStr(name unistring.String, value Value, throw bool) bool {
 	if name == "length" {
-		if !a.lenWritable {
+		prop := a.getLengthProp()
+		if !prop.writable {
 			// OrdinarySetWithOwnDescriptor: a non-writable data property fails before any conversion.
 			a.val.runtime.typeErrorResult(throw, "length is not writable")
 			return false
 		}
-		return a.setLength(a.val.runtime.toLengthUint32(value), throw)
-	}
-	if !a.templatedObject.setOwnStr(name, value, throw) {
-		return false
+		return a.setLengthWithProp(prop, a.val.runtime.toLengthUint32(value), throw)
 	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._setOwnIdx(idx, name, value, throw)
 	}
-	return true
+
+	return a.templatedObject.setOwnStr(name, value, throw)
 }
 
 func (a *templatedArrayObject) setOwnIdx(p valueInt, v Value, throw bool) bool {
-	if !a.templatedObject.setOwnStr(p.string(), v, throw) {
-		return false
-	}
 	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._setOwnIdx(idx, p.string(), v, throw)
 	}
-	return true
+
+	return a.templatedObject.setOwnStr(p.string(), v, throw)
 }
 
 func (a *templatedArrayObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	if name == "length" {
-		return a.val.runtime.defineArrayLength(a.length, &a.lenWritable, descr, a.setLength, throw)
-	}
-	if !a.templatedObject.defineOwnPropertyStr(name, descr, throw) {
-		return false
+		lenProp := a.getLengthProp()
+		return a.val.runtime.defineArrayLength(a.val.runtime.toLengthUint32(lenProp.value), &lenProp.writable, descr, a.setLength, throw)
 	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._defineIdxProperty(idx, name, descr, throw)
 	}
-	return true
+
+	return a.templatedObject.defineOwnPropertyStr(name, descr, throw)
+}
+
+func (a *templatedArrayObject) _defineIdxProperty(idx uint32, name unistring.String, desc PropertyDescriptor, throw bool) bool {
+	existing := a.templatedObject.getOwnPropStr(name)
+	prop, ok := a.baseObject._defineOwnProperty(name, nil, existing, desc, throw)
+	if ok {
+		lenProp := a.getLengthProp()
+		curLen := toUint32(lenProp.value)
+		if idx >= curLen {
+			if !lenProp.writable {
+				a.val.runtime.typeErrorResult(throw, "length is not writable")
+				return false
+			}
+			lenProp.value = intToValue(int64(idx) + 1)
+		}
+		// values are prepared because getLengthProp() was called earlier
+		a.values[name] = prop
+		if existing == nil {
+			a.materialisePropNames()
+			names := copyNamesIfNeeded(a.propNames, 1)
+			a.propNames = append(names, name)
+		}
+	}
+	return ok
 }
 
 func (a *templatedArrayObject) defineOwnPropertyIdx(p valueInt, desc PropertyDescriptor, throw bool) bool {
-	if !a.templatedObject.defineOwnPropertyStr(p.string(), desc, throw) {
+	name := p.string()
+	if idx := toIdx(p); idx != math.MaxUint32 {
+		return a._defineIdxProperty(idx, name, desc, throw)
+	}
+
+	if !a.templatedObject.defineOwnPropertyStr(name, desc, throw) {
 		return false
 	}
-	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
-	}
 	return true
-}
-
-// 'length' is not part of the template, it's a virtual property, hence it has to be handled here.
-func (a *templatedArrayObject) iterateStringKeys() iterNextFunc {
-	return func() (propIterItem, iterNextFunc) {
-		return propIterItem{name: stringValueLength, enumerable: _ENUM_FALSE}, a.templatedObject.iterateStringKeys()
-	}
-}
-
-func (a *templatedArrayObject) stringKeys(all bool, keys []Value) []Value {
-	if all {
-		keys = append(keys, stringValueLength)
-	}
-	return a.templatedObject.stringKeys(all, keys)
 }
