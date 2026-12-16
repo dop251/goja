@@ -1227,7 +1227,7 @@ func (a *typedArrayObject) _putIdx(idx int, v Value) {
 	if a.isBigInt() {
 		v = toBigInt(v)
 	} else {
-		v = v.ToNumber()
+		v = toNumberValue(v)
 	}
 	if a.isValidIntegerIndex(idx) {
 		a.typedArray.set(idx+a.offset, v)

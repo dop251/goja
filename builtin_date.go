@@ -11,7 +11,7 @@ func (r *Runtime) makeDate(args []Value, utc bool) (t time.Time, valid bool) {
 	switch {
 	case len(args) >= 2:
 		t = time.Date(1970, time.January, 1, 0, 0, 0, 0, time.Local)
-		t, valid = _dateSetYear(t, FunctionCall{This: _undefined, Arguments: args}, 0, utc)
+		t, valid = _dateSetYear(t, FunctionCall{This: _undefined, Arguments: nilSafeArgs(args)}, 0, utc)
 	case len(args) == 0:
 		t = r.now()
 		valid = true
@@ -27,7 +27,7 @@ func (r *Runtime) makeDate(args []Value, utc bool) (t time.Time, valid bool) {
 			if val, ok := pv.(String); ok {
 				return dateParse(val.String())
 			}
-			pv = pv.ToNumber()
+			pv = toNumberValue(pv)
 			var n int64
 			if i, ok := pv.(valueInt); ok {
 				n = int64(i)
@@ -472,7 +472,7 @@ func (r *Runtime) dateproto_getTimezoneOffset(call FunctionCall) Value {
 func (r *Runtime) dateproto_setTime(call FunctionCall) Value {
 	obj := r.toObject(call.This)
 	if d, ok := obj.self.(*dateObject); ok {
-		n := call.Argument(0).ToNumber()
+		n := toNumberValue(call.Argument(0))
 		if IsNaN(n) {
 			d.unset()
 			return _NaN
@@ -696,7 +696,7 @@ func (r *Runtime) dateproto_setMilliseconds(call FunctionCall) Value {
 	obj := r.toObject(call.This)
 	if d, ok := obj.self.(*dateObject); ok {
 		tv := d.msec
-		n := call.Argument(0).ToNumber()
+		n := toNumberValue(call.Argument(0))
 		if tv == timeUnset {
 			return _NaN
 		}
@@ -721,7 +721,7 @@ func (r *Runtime) dateproto_setUTCMilliseconds(call FunctionCall) Value {
 	obj := r.toObject(call.This)
 	if d, ok := obj.self.(*dateObject); ok {
 		tv := d.msec
-		n := call.Argument(0).ToNumber()
+		n := toNumberValue(call.Argument(0).ToNumber())
 		if tv == timeUnset {
 			return _NaN
 		}

@@ -2180,10 +2180,14 @@ func (e *compiledClassLiteral) compileFieldsAndStaticBlocks(elements []clsElemen
 				e.c.emit(loadComputedKey(valIdx))
 				valIdx++
 			}
+			named := false
 			if init := elt.initializer; init != nil {
 				if !elt.computed {
 					e.c.emitNamedOrConst(init, elt.key)
 				} else {
+					if fn, ok := init.(*compiledFunctionLiteral); ok {
+						named = fn.name == nil
+					}
 					e.c.emitExpr(init, true)
 				}
 			} else {
@@ -2194,7 +2198,11 @@ func (e *compiledClassLiteral) compileFieldsAndStaticBlocks(elements []clsElemen
 					idx: elt.privateName.idx,
 				})
 			} else if elt.computed {
-				e.c.emit(defineProp{})
+				if named {
+					e.c.emit(definePropNamed)
+				} else {
+					e.c.emit(defineProp{})
+				}
 			} else {
 				e.c.emit(definePropKeyed(elt.key))
 			}

@@ -175,6 +175,16 @@ func TestRegexpReplaceGlobal(t *testing.T) {
 	testScript(SCRIPT, asciiString("QBZPbage\ny_cynprubyqre"), t)
 }
 
+func TestRegexpStickyUnicodeEmptyMatchAstral(t *testing.T) {
+	const SCRIPT = `
+	assert.sameValue("\u{1F600}".replace(/(?:)/gyu, "X"), "X\u{1F600}X", "replace");
+	assert.sameValue(JSON.stringify("a\u{1F600}b".match(/(?:)/gyu)), '["","","",""]', "match");
+	assert.sameValue("a\u{1F600}b".replace(/\b/gyu, "X"), "XaX\u{1F600}XbX", "replace \\b");
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestRegexpNumCaptures(t *testing.T) {
 	const SCRIPT = `
 	"Fubpxjnir Synfu 9.0  e115".replace(/([a-zA-Z]|\s)+/, '')
@@ -391,6 +401,74 @@ func TestRegexpAssertion(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestRegexpStickyUnicodeLastIndexInSurrogatePair(t *testing.T) {
+	const SCRIPT = `
+	var str = "a\uD83D\uDE00b";
+
+	// a global match from inside the pair is reported at the start of the pair...
+	var re = /./gu;
+	re.lastIndex = 2;
+	var m = re.exec(str);
+	assert.sameValue(m.index, 1, "#1");
+	assert.sameValue(re.lastIndex, 3, "#2");
+
+	// ...and so is a sticky one
+	re = /./yu;
+	re.lastIndex = 2;
+	m = re.exec(str);
+	assert(m !== null, "#3");
+	assert.sameValue(m[0], "\uD83D\uDE00", "#4");
+	assert.sameValue(m.index, 1, "#5");
+	assert.sameValue(re.lastIndex, 3, "#6");
+
+	re.lastIndex = 2;
+	assert(re.test(str), "#7");
+	assert.sameValue(re.lastIndex, 3, "#8");
+
+	re.lastIndex = 2;
+	assert.sameValue(str.replace(re, "X"), "aXb", "#9");
+	assert.sameValue(re.lastIndex, 3, "#10");
+
+	// a sticky match still has to start there
+	re = /b/yu;
+	re.lastIndex = 2;
+	assert.sameValue(re.exec(str), null, "#11");
+	assert.sameValue(re.lastIndex, 0, "#12");
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestRegexpUnicodeLastIndexInsideSurrogatePairMatchesCodePoint(t *testing.T) {
+	const SCRIPT = `
+	var str = "😀";
+
+	// lastIndex inside a pair means the code point that holds it
+	var re = /\uDE00/yu;
+	re.lastIndex = 1;
+	assert.sameValue(re.exec(str), null, "#1");
+
+	re = /\u{1F600}/yu;
+	re.lastIndex = 1;
+	var m = re.exec(str);
+	assert(m !== null, "#2");
+	assert.sameValue(m.index, 0, "#3");
+	assert.sameValue(re.lastIndex, 2, "#4");
+
+	re = /\uDE00/gu;
+	re.lastIndex = 1;
+	assert.sameValue(re.exec(str), null, "#5");
+
+	re = /\u{1F600}/gu;
+	re.lastIndex = 1;
+	m = re.exec(str);
+	assert(m !== null, "#6");
+	assert.sameValue(m.index, 0, "#7");
+	`
+
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestRegexpUnicodeAdvanceStringIndex(t *testing.T) {
 	const SCRIPT = `
 	// deoptimise RegExp
@@ -549,6 +627,20 @@ func TestRegexpConsecutiveMatchCache(t *testing.T) {
 	if regex.self.(*regexpObject).pattern.regexp2Wrapper.cache != nil {
 		t.Fatal("Cache is not nil (unicode)")
 	}
+}
+
+func TestRegexpExecResultKeyOrder(t *testing.T) {
+	// RegExpBuiltinExec creates "index", then "input", then "groups"
+	const SCRIPT = `
+	var keys = [
+		Object.keys(/b/.exec("abc")),
+		Object.keys("abc".match(/(?<x>b)/)),
+		Object.keys(/a/y.exec("aaa")),
+		Object.keys([..."abab".matchAll(/b/g)][1]),
+	];
+	keys.map(function(k) { return k.join(); }).join(" | ");
+	`
+	testScript(SCRIPT, asciiString("0,index,input,groups | 0,1,index,input,groups | 0,index,input,groups | 0,index,input,groups"), t)
 }
 
 func TestRegexpMatchAll(t *testing.T) {
@@ -1045,6 +1137,29 @@ func TestRegexpLegacyOctalEscape(t *testing.T) {
 	assert.sameValue(/\777/.exec("\x3f7")[0], "\x3f7");
 	assert.sameValue(/\0377/.exec("\x1f7")[0], "\x1f7");
 	assert.sameValue(/[\400]+/.exec("\x10 0")[0], " 0");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestRegexpStickyReplaceLastIndexPastEnd(t *testing.T) {
+	const SCRIPT = `
+	var re = /a/y;
+	re.lastIndex = 5;
+	assert.sameValue("ab".replace(re, "X"), "ab", "replace");
+	assert.sameValue(re.lastIndex, 0, "replace resets lastIndex");
+
+	re = /a/yu;
+	re.lastIndex = 3;
+	assert.sameValue("ab".replace(re, "X"), "ab", "replace (u)");
+	assert.sameValue(re.lastIndex, 0, "replace (u) resets lastIndex");
+
+	re = /(?:)/y;
+	re.lastIndex = 3;
+	assert.sameValue(re[Symbol.replace]("ab", "X"), "ab", "empty pattern past the end");
+	assert.sameValue(re.lastIndex, 0, "empty pattern resets lastIndex");
+	re.lastIndex = 2;
+	assert.sameValue("ab".replace(re, "X"), "abX", "empty pattern at the end still matches");
+	assert.sameValue(re.lastIndex, 2, "empty pattern at the end keeps lastIndex");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

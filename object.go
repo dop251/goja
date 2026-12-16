@@ -226,19 +226,22 @@ type objectImpl interface {
 }
 
 type baseObject struct {
-	class      string
-	val        *Object
-	prototype  *Object
-	extensible bool
+	val       *Object
+	prototype *Object
 
-	values    map[unistring.String]Value
-	propNames []unistring.String
-
-	lastSortedPropLen, idxPropCount int
+	values map[unistring.String]Value
 
 	symValues *orderedMap
 
 	privateElements map[*privateEnvType]*privateElements
+
+	propNames []unistring.String
+
+	class string
+
+	lastSortedPropLen, idxPropCount int
+
+	extensible bool
 }
 
 type guardedObject struct {
@@ -261,9 +264,10 @@ func (o *primitiveValueObject) exportType() reflect.Type {
 
 // FunctionCall represents a call to a JavaScript function.
 //
-// This must never be nil; use _undefined (or Undefined()) when there is no
-// receiver. Arguments may contain nil values, which are treated as undefined
-// (e.g. by FunctionCall.Argument).
+// This is never nil: when there is no receiver it is set to undefined.
+// Arguments never contain nil values; values obtained from property reads or
+// supplied by the caller are normalised to undefined. The same applies to
+// ConstructorCall.
 type FunctionCall struct {
 	This      Value
 	Arguments []Value
@@ -277,20 +281,19 @@ type ConstructorCall struct {
 
 func (f FunctionCall) Argument(idx int) Value {
 	if idx < len(f.Arguments) {
-		return nilSafe(f.Arguments[idx])
+		return f.Arguments[idx]
 	}
 	return _undefined
 }
 
 func (f ConstructorCall) Argument(idx int) Value {
 	if idx < len(f.Arguments) {
-		return nilSafe(f.Arguments[idx])
+		return f.Arguments[idx]
 	}
 	return _undefined
 }
 
 func (o *baseObject) init() {
-	o.values = make(map[unistring.String]Value)
 }
 
 func (o *baseObject) className() string {
@@ -566,6 +569,7 @@ func (o *baseObject) setOwnStr(name unistring.String, val Value, throw bool) boo
 			o.val.runtime.typeErrorResult(throw, "Cannot add property %s, object is not extensible", name)
 			return false
 		} else {
+			o._prepareValues()
 			o.values[name] = val
 			names := copyNamesIfNeeded(o.propNames, 1)
 			o.propNames = append(names, name)
@@ -580,6 +584,7 @@ func (o *baseObject) setOwnStr(name unistring.String, val Value, throw bool) boo
 			prop.set(o.val, val)
 		}
 	} else {
+		o._prepareValues()
 		o.values[name] = val
 	}
 	return true
@@ -704,7 +709,7 @@ func (o *baseObject) setForeignSym(name *Symbol, val, receiver Value, throw bool
 		}
 	} else {
 		if proto := o.prototype; proto != nil {
-			if receiver != o.val {
+			if receiver != proto {
 				return proto.self.setForeignSym(name, val, receiver, throw)
 			}
 			return proto.self.setOwnSym(name, val, throw), true
@@ -864,6 +869,7 @@ func (o *baseObject) _defineOwnProperty(name unistring.String, getName func() un
 func (o *baseObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	existingVal := o.values[name]
 	if v, ok := o._defineOwnProperty(name, nil, existingVal, descr, throw); ok {
+		o._prepareValues()
 		o.values[name] = v
 		if existingVal == nil {
 			names := copyNamesIfNeeded(o.propNames, 1)
@@ -893,12 +899,19 @@ func (o *baseObject) defineOwnPropertySym(s *Symbol, descr PropertyDescriptor, t
 	return false
 }
 
+func (o *baseObject) _prepareValues() {
+	if o.values == nil {
+		o.values = make(map[unistring.String]Value)
+	}
+}
+
 func (o *baseObject) _put(name unistring.String, v Value) {
 	if _, exists := o.values[name]; !exists {
 		names := copyNamesIfNeeded(o.propNames, 1)
 		o.propNames = append(names, name)
 	}
 
+	o._prepareValues()
 	o.values[name] = v
 }
 
@@ -1278,6 +1291,14 @@ func (i *recursivePropIter) next() (propIterItem, iterNextFunc) {
 		name := item.name.string()
 		if _, exists := i.seen[name]; !exists {
 			i.seen[name] = struct{}{}
+			if item.enumerable == _ENUM_UNKNOWN && item.value == nil {
+				// Resolve the property on the object the key came from (which may be
+				// a prototype), not on the object being enumerated.
+				item.value = i.o.getOwnPropStr(name)
+				if item.value == nil {
+					continue
+				}
+			}
 			return item, i.next
 		}
 	}
@@ -1388,15 +1409,17 @@ func (i *objectSymbolIter) next() (propIterItem, iterNextFunc) {
 	return propIterItem{}, nil
 }
 
+func (o *baseObject) _iterStop() (propIterItem, iterNextFunc) {
+	return propIterItem{}, nil
+}
+
 func (o *baseObject) iterateSymbols() iterNextFunc {
 	if o.symValues != nil {
 		return (&objectSymbolIter{
 			iter: o.symValues.newIter(),
 		}).next
 	}
-	return func() (propIterItem, iterNextFunc) {
-		return propIterItem{}, nil
-	}
+	return o._iterStop
 }
 
 type objectAllPropIter struct {

@@ -879,6 +879,11 @@ func (self *_parser) parseNewExpression() ast.Expression {
 		bad.From = idx
 		return bad
 	}
+	if self.token == token.QUESTION_DOT {
+		self.error(self.idx, "Invalid optional chain from new expression")
+		self.nextStatement()
+		return &ast.BadExpression{From: idx, To: self.idx}
+	}
 	node := &ast.NewExpression{
 		New:    idx,
 		Callee: callee,

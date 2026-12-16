@@ -99,7 +99,7 @@ func (r *Runtime) functionproto_apply(call FunctionCall) Value {
 	f := r.toCallable(call.This)
 	return f(FunctionCall{
 		This:      call.Argument(0),
-		Arguments: args,
+		Arguments: nilSafeArgs(args),
 	})
 }
 
@@ -112,7 +112,7 @@ func (r *Runtime) functionproto_call(call FunctionCall) Value {
 	f := r.toCallable(call.This)
 	return f(FunctionCall{
 		This:      call.Argument(0),
-		Arguments: args,
+		Arguments: nilSafeArgs(args),
 	})
 }
 
@@ -120,7 +120,7 @@ func (r *Runtime) boundCallable(target func(FunctionCall) Value, boundArgs []Val
 	var this Value
 	var args []Value
 	if len(boundArgs) > 0 {
-		this = nilSafe(boundArgs[0])
+		this = boundArgs[0]
 		args = make([]Value, len(boundArgs)-1)
 		copy(args, boundArgs[1:])
 	} else {
@@ -130,7 +130,7 @@ func (r *Runtime) boundCallable(target func(FunctionCall) Value, boundArgs []Val
 		a := append(args, call.Arguments...)
 		return target(FunctionCall{
 			This:      this,
-			Arguments: a,
+			Arguments: nilSafeArgs(a),
 		})
 	}
 }
@@ -149,7 +149,7 @@ func (r *Runtime) boundConstruct(f *Object, target func([]Value, *Object) *Objec
 		if newTarget == f {
 			newTarget = nil
 		}
-		return target(a, newTarget)
+		return target(nilSafeArgs(a), newTarget)
 	}
 }
 

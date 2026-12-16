@@ -560,6 +560,16 @@ func TestParserErr(t *testing.T) {
 		test(`async function f() { for await (let.x of []); }`, "(anonymous): Line 1:33 The left-hand side of a for-of loop may not start with 'let'")
 		test(`for ((let).x of []); for ((let) of []); for (let.x in {}); for (let().x in {}); for (let.x;;);`, nil)
 		test(`async function f() { for await ((let).x of []); }`, nil)
+		// The callee of a new expression can't be an optional chain.
+		test(`new a?.b()`, "(anonymous): Line 1:6 Invalid optional chain from new expression")
+		test(`new a?.()`, "(anonymous): Line 1:6 Invalid optional chain from new expression")
+		test(`new a?.[0]()`, "(anonymous): Line 1:6 Invalid optional chain from new expression")
+		test(`new a.b?.c()`, "(anonymous): Line 1:8 Invalid optional chain from new expression")
+		test(`new a?.b`, "(anonymous): Line 1:6 Invalid optional chain from new expression")
+		test(`new a?.b`+"`x`", "(anonymous): Line 1:6 Invalid optional chain from new expression")
+		test(`new new a()?.b()`, "(anonymous): Line 1:12 Invalid optional chain from new expression")
+		test(`new (a?.b)(); new (a?.b); new a()?.b; new a()?.(); new new a()()?.b; (new a)?.b; new.target?.x`, nil)
+		test(`new a?.5:1`, nil)
 		test(`[(a) = 1, ((b)) = 2, (c.d) = 3, (e)] = []`, nil)
 		test(`({x: (a) = 1, y: (b.c)} = {})`, nil)
 		test(`[(a = 1), ([b]), ({c})]`, nil)
@@ -1760,5 +1770,44 @@ func TestParseNestingDepth(t *testing.T) {
 	src := strings.Repeat("(", maxNestingDepth/4) + "a" + strings.Repeat(")", maxNestingDepth/4)
 	if _, err := ParseFile(nil, "", src, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestParsePrivateConstructorMethod(t *testing.T) {
+	// test262 covers static #constructor methods and #constructor fields,
+	// but not non-static private #constructor methods.
+	errCases := []struct {
+		src  string
+		want string
+	}{
+		{`class C { #constructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { #\u0063onstructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { #\u{63}onstructor() {} }`, "(anonymous): Line 1:11 Class constructor may not be a private method"},
+		{`class C { get #constructor() {} }`, "(anonymous): Line 1:15 Class constructor may not be an accessor"},
+		{`class C { set #constructor(v) {} }`, "(anonymous): Line 1:15 Class constructor may not be an accessor"},
+		{`class C { *#constructor() {} }`, "(anonymous): Line 1:12 Class constructor may not be a generator"},
+		{`class C { async #constructor() {} }`, "(anonymous): Line 1:17 Class constructor may not be an async method"},
+		{`class C { async *#constructor() {} }`, "(anonymous): Line 1:18 Class constructor may not be an async method"},
+	}
+	for _, tc := range errCases {
+		_, err := ParseFile(nil, "", tc.src, 0)
+		e1 := firstErr(err)
+		if e1 == nil {
+			t.Errorf("%s: expected error %q, got nil", tc.src, tc.want)
+		} else if e1.Error() != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, e1.Error(), tc.want)
+		}
+	}
+
+	validCases := []string{
+		`class C { #constructorLike() {} }`,
+		`class C { #constructor_() {} }`,
+		`class C { ["constructor"]() {} }`,
+		`class C { constructor() {} #x() {} }`,
+	}
+	for _, src := range validCases {
+		if _, err := ParseFile(nil, "", src, 0); err != nil {
+			t.Errorf("%s: unexpected error: %v", src, err)
+		}
 	}
 }
