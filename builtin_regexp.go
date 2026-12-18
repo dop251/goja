@@ -727,6 +727,7 @@ func (r *Runtime) getGlobalRegexpMatches(rxObj *Object, s String, fullUnicode bo
 	rxObj.self.setOwnStr("lastIndex", intToValue(0), true)
 	var a []Value
 	for {
+		r.vm.checkInterrupt()
 		res := regExpExec(rxObj, s)
 		if res == _null {
 			break
