@@ -535,7 +535,7 @@ func (r *Runtime) typedArrayProto_copyWithin(call FunctionCall) Value {
 			data := ta.viewedArrayBuf.data
 			offset := ta.offset
 			elemSize := ta.elemSize
-			copy(data[(offset+to)*elemSize:(offset+to+count)*elemSize], data[(offset+from)*elemSize:(offset+from+count)*elemSize])
+			copy(data[(offset+to)*elemSize:(offset+to+count)*elemSize], data[(offset+from)*elemSize:])
 		}
 		return call.This
 	}
