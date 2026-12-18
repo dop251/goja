@@ -1386,6 +1386,13 @@ func toIntClamp(i int64) int {
 	return int(i)
 }
 
+func valueToIntClamp(v Value) int {
+	if i, ok := v.(valueInt); ok {
+		return toIntClamp(int64(i))
+	}
+	return toIntClamp(v.ToInteger())
+}
+
 func (r *Runtime) toIndex(v Value) int {
 	num := r.toIndex64(v)
 	if bits.UintSize == 32 && num >= math.MaxInt32 {
