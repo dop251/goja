@@ -22,17 +22,6 @@ Features
  * Sourcemaps.
  * Most of ES6 functionality, still work in progress, see https://github.com/dop251/goja/milestone/1?closed=1
 
-Known incompatibilities and caveats
------------------------------------
-
-### JSON
-`JSON.parse()` uses the standard Go library which operates in UTF-8. Therefore, it cannot correctly parse broken UTF-16
-surrogate pairs, for example:
-
-```javascript
-JSON.parse(`"\\uD800"`).charCodeAt(0).toString(16) // returns "fffd" instead of "d800"
-```
-
 FAQ
 ---
 
