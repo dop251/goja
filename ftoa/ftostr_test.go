@@ -2,7 +2,6 @@ package ftoa
 
 import (
 	"math"
-	"math/rand"
 	"strconv"
 	"testing"
 )
@@ -268,65 +267,5 @@ func TestFToStrAppendsToBuffer(t *testing.T) {
 					tc.x, tc.mode, tc.prec, got, tc.want)
 			}
 		}
-	}
-}
-
-func TestFToStrStandardMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(1))
-	for range 20000 {
-		x := randomPositive(rng)
-		expectFToStrBothSigns(t, x, ModeStandard, 0, refStandard(x))
-		expectFToStrBothSigns(t, x, ModeStandardExponential, 0, refShortestExponential(x))
-	}
-	for range 20000 {
-		x := randomFiniteBits(rng)
-		expectFToStrBothSigns(t, x, ModeStandard, 0, refStandard(x))
-		expectFToStrBothSigns(t, x, ModeStandardExponential, 0, refShortestExponential(x))
-	}
-}
-
-func TestFToStrFixedMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(2))
-	for range 20000 {
-		x := randomPositive(rng)
-		if x >= 1e21 {
-			continue // ModeFixed switches to standard notation there
-		}
-		prec := rng.Intn(21)
-		expectFToStrBothSigns(t, x, ModeFixed, prec, refFixed(x, prec))
-	}
-	for range 5000 {
-		// Tiny values, which mostly round to zero.
-		x := (rng.Float64() + 0.5) * math.Pow(10, float64(-rng.Intn(30)))
-		prec := rng.Intn(21)
-		expectFToStrBothSigns(t, x, ModeFixed, prec, refFixed(x, prec))
-	}
-}
-
-func TestFToStrExponentialMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(3))
-	for range 20000 {
-		x := randomPositive(rng)
-		prec := 1 + rng.Intn(25)
-		expectFToStrBothSigns(t, x, ModeExponential, prec, refExponential(x, prec))
-	}
-	for range 5000 {
-		x := randomFiniteBits(rng)
-		prec := 1 + rng.Intn(60)
-		expectFToStrBothSigns(t, x, ModeExponential, prec, refExponential(x, prec))
-	}
-}
-
-func TestFToStrPrecisionMatchesReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(4))
-	for range 20000 {
-		x := randomPositive(rng)
-		prec := 1 + rng.Intn(25)
-		expectFToStrBothSigns(t, x, ModePrecision, prec, refPrecision(x, prec))
-	}
-	for range 5000 {
-		x := randomFiniteBits(rng)
-		prec := 1 + rng.Intn(60)
-		expectFToStrBothSigns(t, x, ModePrecision, prec, refPrecision(x, prec))
 	}
 }

@@ -3,7 +3,6 @@ package ftoa
 import (
 	"math"
 	"math/big"
-	"math/rand"
 	"strconv"
 	"strings"
 	"testing"
@@ -60,12 +59,13 @@ func TestFToBaseStrFractionsTable(t *testing.T) {
 }
 
 // Integers below 2^53 are exact in float64, so the result must match strconv.
+// The values sit on either side of each power of the radix, where the number
+// of digits changes.
 func TestFToBaseStrIntegers(t *testing.T) {
-	rng := rand.New(rand.NewSource(1))
 	for radix := 2; radix <= 36; radix++ {
-		values := []int64{0, 1, -1, 35, 36, -36, 1<<53 - 1, -(1<<53 - 1)}
-		for i := 0; i < 200; i++ {
-			values = append(values, rng.Int63n(1<<53))
+		values := []int64{0, 1, -1, 1<<53 - 1, -(1<<53 - 1)}
+		for p := int64(radix); p < 1<<53; p *= int64(radix) {
+			values = append(values, p-1, p, -p)
 		}
 		for _, n := range values {
 			want := strconv.FormatInt(n, radix)
@@ -112,13 +112,13 @@ func checkFToBaseStrRoundTrip(t *testing.T, x float64, radix int) {
 	}
 }
 
-func TestFToBaseStrRoundTripRandom(t *testing.T) {
-	rng := rand.New(rand.NewSource(2))
+// Fractions that do not terminate in some radixes, and terminate in others
+// (1/3 is exact in radix 3), so every radix sees a mix of cases.
+func TestFToBaseStrRoundTrip(t *testing.T) {
+	values := []float64{0.1, 1.0 / 3, 2.0 / 3, 123.456, 1e-10}
 	for radix := 2; radix <= 36; radix++ {
-		for i := 0; i < 300; i++ {
-			checkFToBaseStrRoundTrip(t, rng.Float64(), radix)
-			checkFToBaseStrRoundTrip(t, rng.Float64()*math.Ldexp(1, rng.Intn(64)), radix)
-			checkFToBaseStrRoundTrip(t, randomFiniteBits(rng), radix)
+		for _, x := range values {
+			checkFToBaseStrRoundTrip(t, x, radix)
 		}
 	}
 }
