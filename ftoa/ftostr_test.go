@@ -104,3 +104,168 @@ func BenchmarkAppendFloatSmall(b *testing.B) {
 		strconv.AppendFloat(buf[:0], math.Pi, 'e', -1, 64)
 	}
 }
+
+var allFToStrModes = []FToStrMode{
+	ModeStandard,
+	ModeStandardExponential,
+	ModeFixed,
+	ModeExponential,
+	ModePrecision,
+}
+
+func expectFToStr(t *testing.T, x float64, mode FToStrMode, prec int, want string) {
+	t.Helper()
+	if got := string(FToStr(x, mode, prec, nil)); got != want {
+		t.Errorf("FToStr(%g, mode %d, precision %d) = %q, want %q", x, mode, prec, got, want)
+	}
+}
+
+// expectFToStrBothSigns checks x and -x, for a positive x.
+func expectFToStrBothSigns(t *testing.T, x float64, mode FToStrMode, prec int, want string) {
+	t.Helper()
+	expectFToStr(t, x, mode, prec, want)
+	expectFToStr(t, -x, mode, prec, "-"+want)
+}
+
+func TestFToStrNonFinite(t *testing.T) {
+	for _, mode := range allFToStrModes {
+		for _, prec := range []int{0, 1, 5} {
+			expectFToStr(t, math.NaN(), mode, prec, "NaN")
+			expectFToStr(t, math.Inf(1), mode, prec, "Infinity")
+			expectFToStr(t, math.Inf(-1), mode, prec, "-Infinity")
+		}
+	}
+}
+
+func TestFToStrZero(t *testing.T) {
+	negZero := math.Copysign(0, -1)
+	for _, x := range []float64{0, negZero} {
+		expectFToStr(t, x, ModeStandard, 0, "0")
+		expectFToStr(t, x, ModeStandardExponential, 0, "0e+0")
+		expectFToStr(t, x, ModeFixed, 0, "0")
+		expectFToStr(t, x, ModeFixed, 2, "0.00")
+		expectFToStr(t, x, ModeExponential, 3, "0.00e+0")
+		expectFToStr(t, x, ModePrecision, 3, "0.00")
+	}
+}
+
+func TestFToStrStandardTable(t *testing.T) {
+	// Variables, not constants: constant arithmetic is exact and would give 0.3.
+	a, b := 0.1, 0.2
+	for _, tc := range []struct {
+		x    float64
+		want string
+	}{
+		{a + b, "0.30000000000000004"},
+		{1, "1"},
+		{1.5, "1.5"},
+		{100, "100"},
+		{123456789012345680000, "123456789012345680000"}, // 21 integer digits: still fixed
+		{1e21, "1e+21"}, // 22 integer digits: exponential
+		{1.2345e21, "1.2345e+21"},
+		{0.000001, "0.000001"}, // smallest value written in fixed notation
+		{0.0000015, "0.0000015"},
+		{1e-7, "1e-7"},
+		{1.5e-7, "1.5e-7"},
+		{5e-324, "5e-324"},
+		{math.MaxFloat64, "1.7976931348623157e+308"},
+	} {
+		expectFToStrBothSigns(t, tc.x, ModeStandard, 0, tc.want)
+	}
+}
+
+func TestFToStrFixedLargeValues(t *testing.T) {
+	// ModeFixed switches to exponential notation at 1e21, as toFixed does.
+	expectFToStrBothSigns(t, 1e21, ModeFixed, 2, "1e+21")
+	expectFToStrBothSigns(t, 1.5e21, ModeFixed, 0, "1.5e+21")
+	expectFToStrBothSigns(t, 1e20, ModeFixed, 2, "100000000000000000000.00")
+	expectFToStrBothSigns(t, 123.456, ModeFixed, 10, "123.4560000000")
+}
+
+func TestFToStrFixedRounding(t *testing.T) {
+	for _, tc := range []struct {
+		x    float64
+		prec int
+		want string
+	}{
+		{0.5, 0, "1"},        // exact tie rounds up, not to even
+		{2.5, 0, "3"},        // exact tie rounds up
+		{1.005, 2, "1.00"},   // 1.005 is stored as 1.00499999999999989...
+		{0.125, 2, "0.13"},   // exact tie rounds up
+		{0.375, 2, "0.38"},   // exact tie rounds up
+		{1e-5, 1, "0.0"},     // rounds to zero
+		{9.96, 1, "10.0"},    // carry into a new digit
+		{0.0004, 3, "0.000"}, // rounds to zero, padded
+		{1e-6, 7, "0.0000010"},
+	} {
+		expectFToStrBothSigns(t, tc.x, ModeFixed, tc.prec, tc.want)
+	}
+}
+
+func TestFToStrExponentialTable(t *testing.T) {
+	for _, tc := range []struct {
+		x    float64
+		prec int
+		want string
+	}{
+		{123456, 3, "1.23e+5"},
+		{123456, 1, "1e+5"},
+		{0.000123, 2, "1.2e-4"},
+		{9.96, 2, "1.0e+1"}, // carry into a new digit
+		{999, 1, "1e+3"},
+		{5e-324, 1, "5e-324"},
+		{math.MaxFloat64, 3, "1.80e+308"},
+	} {
+		expectFToStrBothSigns(t, tc.x, ModeExponential, tc.prec, tc.want)
+	}
+}
+
+func TestFToStrPrecisionTable(t *testing.T) {
+	for _, tc := range []struct {
+		x    float64
+		prec int
+		want string
+	}{
+		{123.456, 6, "123.456"},
+		{123.456, 2, "1.2e+2"},     // precision smaller than the integer digits
+		{123.456, 3, "123"},        // exact digits, no fraction
+		{99.99, 3, "100"},          // carry into a new digit
+		{0.000001, 2, "0.0000010"}, // exponent -6 is still fixed
+		{0.0000001, 2, "1.0e-7"},   // exponent -7 is exponential
+		{1e21, 3, "1.00e+21"},
+		{0.5, 1, "0.5"},
+		{0.5, 3, "0.500"},
+	} {
+		expectFToStrBothSigns(t, tc.x, ModePrecision, tc.prec, tc.want)
+	}
+}
+
+// FToStr appends to the buffer it is given and must leave existing bytes alone.
+func TestFToStrAppendsToBuffer(t *testing.T) {
+	cases := []struct {
+		x    float64
+		mode FToStrMode
+		prec int
+		want string
+	}{
+		{1.5, ModeStandard, 0, "x=1.5"},
+		{-0.5, ModeStandard, 0, "x=-0.5"},
+		{-0.5, ModeFixed, 2, "x=-0.50"},
+		{123.456, ModeExponential, 2, "x=1.2e+2"},
+		{123.456, ModePrecision, 4, "x=123.5"},
+		{0.0001, ModeFixed, 2, "x=0.00"},
+		{0, ModeStandard, 0, "x=0"},
+		{math.Inf(-1), ModeFixed, 2, "x=-Infinity"},
+	}
+	for _, tc := range cases {
+		// One buffer that must grow, and one with spare capacity.
+		for _, buf := range [][]byte{make([]byte, 2), make([]byte, 2, 64)} {
+			copy(buf, "x=")
+			got := string(FToStr(tc.x, tc.mode, tc.prec, buf))
+			if got != tc.want {
+				t.Errorf("FToStr(%g, mode %d, %d) into prefixed buffer = %q, want %q",
+					tc.x, tc.mode, tc.prec, got, tc.want)
+			}
+		}
+	}
+}
