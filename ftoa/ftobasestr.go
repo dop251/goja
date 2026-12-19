@@ -22,7 +22,7 @@ func FToBaseStr(num float64, radix int) string {
 	dfloor := math.Floor(num)
 	ldfloor := int64(dfloor)
 	var buffer []byte
-	if dfloor == float64(ldfloor) {
+	if dfloor < 1<<63 && dfloor == float64(ldfloor) {
 		if negative {
 			buffer = append(buffer, '-')
 		}
