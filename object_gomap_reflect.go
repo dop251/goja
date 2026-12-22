@@ -66,6 +66,13 @@ func (o *objectGoMapReflect) hasAndGetStr(name unistring.String, receiver Value)
 	return o.objectGoReflect.hasAndGetStr(name, receiver)
 }
 
+func (o *objectGoMapReflect) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if v := o._get(idx); v != nil {
+		return v, true
+	}
+	return o.objectGoReflect.hasAndGetStr(idx.string(), receiver)
+}
+
 func (o *objectGoMapReflect) getStr(name unistring.String, receiver Value) Value {
 	if v := o._getStr(name.String()); v != nil {
 		return v

@@ -168,6 +168,14 @@ func (h *nativeProxyHandler) hasAndGetStr(target *Object, prop unistring.String,
 	return nil, false, false
 }
 
+func (h *nativeProxyHandler) hasAndGetIdx(target *Object, prop valueInt, receiver Value) (Value, bool, bool) {
+	if h.handler.HasIdx != nil || h.handler.GetIdx != nil {
+		// the integer traps take precedence, use them separately
+		return nil, false, false
+	}
+	return h.hasAndGetStr(target, prop.string(), receiver)
+}
+
 func (h *nativeProxyHandler) setStr(target *Object, prop unistring.String, value Value, receiver Value) (bool, bool) {
 	if trap := h.handler.SetIdx; trap != nil {
 		if idx, ok := strToInt(prop); ok {
@@ -312,7 +320,8 @@ type ProxyTrapConfig struct {
 	// Go call. Returning nil means the property does not exist; a property with the value
 	// undefined must be returned as goja.Undefined() rather than nil. The same invariant checks
 	// are applied to the result as to the separate Has and Get traps. If not set, the Has and Get
-	// traps are used separately.
+	// traps are used separately. It is also used for integer properties, unless HasIdx or GetIdx
+	// is set.
 	HasAndGet func(target *Object, property string, receiver Value) (value Value)
 
 	// A trap for getting property values, Reflect.get (integer properties)

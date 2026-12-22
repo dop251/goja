@@ -172,6 +172,13 @@ func (s *stringObject) hasAndGetStr(name unistring.String, receiver Value) (Valu
 	return s.hasAndGetOwnStr(name, s.getOwnPropStr(name), receiver)
 }
 
+func (s *stringObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if i := int64(idx); i >= 0 && i < int64(s.length) {
+		return s._getIdx(int(i)), true
+	}
+	return s.baseObject.hasAndGetStr(idx.string(), receiver)
+}
+
 func (s *stringObject) getStr(name unistring.String, receiver Value) Value {
 	if i := strToGoIdx(name); i >= 0 && i < s.length {
 		return s._getIdx(i)

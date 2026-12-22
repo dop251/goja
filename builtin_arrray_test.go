@@ -930,12 +930,17 @@ func TestArrayMethodsSkipHolesOfProxy(t *testing.T) {
 	var a = [1, , 3];
 	Object.setPrototypeOf(a, new Proxy([], { get: function(t, k, r) { return Reflect.get(t, k, r); } }));
 	res.push(a.every(function(x) { return x; }));
+	// HasProperty comes first, Get only follows if the property exists.
+	log.length = 0;
+	Array.prototype.forEach.call(p, function() {});
+	res.push(log.join());
+	// at() only does Get.
 	log.length = 0;
 	Array.prototype.at.call(p, 1);
 	res.push(log.join());
-	res.join();
+	res.join("|");
 	`
-	testScript(SCRIPT, asciiString("true,false,2,false,4,4,false,false,2,true,get length,get 1"), t)
+	testScript(SCRIPT, asciiString("true|false|2|false|4|4|false|false|2|true|get length,has 0,get 0,has 1,has 2,get 2|get length,get 1"), t)
 }
 
 func TestArrayWithReadsLengthBeforeIndex(t *testing.T) {

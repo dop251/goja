@@ -212,6 +212,16 @@ func (o *baseDynamicObject) getParentIdx(p valueInt, receiver Value) Value {
 	return nil
 }
 
+func (o *baseDynamicObject) hasAndGetParentIdx(idx valueInt, receiver Value) (Value, bool) {
+	if proto := o.prototype; proto != nil {
+		if receiver == nil {
+			receiver = o.val
+		}
+		return proto.self.hasAndGetIdx(idx, receiver)
+	}
+	return nil, false
+}
+
 func (o *dynamicObject) getIdx(p valueInt, receiver Value) Value {
 	prop := o.d.Get(p.String())
 	if prop == nil {
@@ -346,6 +356,13 @@ func (o *dynamicObject) hasAndGetStr(name unistring.String, receiver Value) (Val
 		return o.prototype.self.hasAndGetStr(name, receiver)
 	}
 	return nil, false
+}
+
+func (o *dynamicObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if v := o.d.Get(idx.String()); v != nil {
+		return v, true
+	}
+	return o.hasAndGetParentIdx(idx, receiver)
 }
 
 func (o *dynamicObject) hasPropertyStr(u unistring.String) bool {
@@ -682,6 +699,13 @@ func (a *dynamicArray) hasAndGetStr(name unistring.String, receiver Value) (Valu
 	}
 
 	return nil, false
+}
+
+func (a *dynamicArray) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if i := toIntStrict(int64(idx)); a._has(i) {
+		return nilSafe(a.a.Get(i)), true
+	}
+	return a.hasAndGetParentIdx(idx, receiver)
 }
 
 func (a *dynamicArray) hasPropertyStr(u unistring.String) bool {

@@ -2,6 +2,7 @@ package goja
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -1603,4 +1604,41 @@ func TestProxyOwnKeysNil(t *testing.T) {
 	assert.throws(TypeError, () => Object.keys(p));
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestNativeProxyHasAndGetIdx(t *testing.T) {
+	vm := New()
+	var calls []string
+	conf := &ProxyTrapConfig{
+		HasAndGet: func(target *Object, property string, receiver Value) Value {
+			calls = append(calls, "HasAndGet "+property)
+			if property == "1" {
+				return nil
+			}
+			return vm.ToValue("v" + property)
+		},
+	}
+	run := func(expectedRes, expectedCalls string) {
+		t.Helper()
+		calls = nil
+		vm.Set("p", vm.NewProxy(vm.NewArray(1, 2, 3), conf))
+		res, err := vm.RunString(`Array.prototype.filter.call(p, function() { return true; }).join()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := res.String(); res != expectedRes {
+			t.Fatalf("Unexpected result: %q", res)
+		}
+		if calls := strings.Join(calls, ","); calls != expectedCalls {
+			t.Fatalf("Unexpected calls: %q", calls)
+		}
+	}
+	run("v0,v2", "HasAndGet 0,HasAndGet 1,HasAndGet 2")
+
+	// the integer traps take precedence
+	conf.HasIdx = func(target *Object, property int) bool {
+		calls = append(calls, "HasIdx "+strconv.Itoa(property))
+		return property != 0
+	}
+	run("2,3", "HasIdx 0,HasIdx 1,HasIdx 2")
 }

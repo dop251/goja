@@ -209,6 +209,10 @@ func (a *arrayObject) hasAndGetStr(name unistring.String, receiver Value) (Value
 	return a.hasAndGetOwnStr(name, a.getOwnPropStr(name), receiver)
 }
 
+func (a *arrayObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	return a.hasAndGetOwnIdx(idx, a.getOwnPropIdx(idx), receiver)
+}
+
 func (a *arrayObject) getStr(name unistring.String, receiver Value) Value {
 	if name == "length" {
 		if a.lenValue == nil {

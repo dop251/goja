@@ -304,33 +304,6 @@ func isConcatSpreadable(obj *Object) bool {
 	return isArray(obj)
 }
 
-// getIdxIfPresent returns Get(o, idx) if HasProperty(o, idx) is true, and nil
-// otherwise, as the array methods that skip holes do.
-// A nil result of getIdx alone can't stand in for HasProperty: when a proxy,
-// on o or on its prototype chain, handles the lookup, its get trap returns
-// undefined for a missing property, and its has trap must be called first.
-func getIdxIfPresent(o *Object, idx valueInt) Value {
-	// An own property of an ordinary array or object can be read without
-	// observable steps.
-	var own Value
-	switch self := o.self.(type) {
-	case *arrayObject:
-		own = self.getOwnPropIdx(idx)
-	case *baseObject:
-		own = self.getOwnPropIdx(idx)
-	}
-	if own != nil {
-		if p, ok := own.(*valueProperty); ok {
-			return p.get(o)
-		}
-		return own
-	}
-	if !o.self.hasPropertyIdx(idx) {
-		return nil
-	}
-	return nilSafe(o.self.getIdx(idx, nil))
-}
-
 func (r *Runtime) arrayproto_concat_append(a *Object, item Value) {
 	aLength := toLength(a.self.getStr("length", nil))
 	if obj, ok := item.(*Object); ok && isConcatSpreadable(obj) {
@@ -339,8 +312,7 @@ func (r *Runtime) arrayproto_concat_append(a *Object, item Value) {
 			panic(r.NewTypeError("Invalid array length"))
 		}
 		for i := int64(0); i < length; i++ {
-			v := getIdxIfPresent(obj, valueInt(i))
-			if v != nil {
+			if v, exists := obj.self.hasAndGetIdx(valueInt(i), nil); exists {
 				createDataPropertyOrThrow(a, intToValue(aLength), v)
 			}
 			aLength++
@@ -391,8 +363,7 @@ func (r *Runtime) arrayproto_slice(call FunctionCall) Value {
 
 	n := int64(0)
 	for start < end {
-		p := getIdxIfPresent(o, valueInt(start))
-		if p != nil {
+		if p, exists := o.self.hasAndGetIdx(valueInt(start), nil); exists {
 			createDataPropertyOrThrow(a, valueInt(n), p)
 		}
 		start++
@@ -759,7 +730,7 @@ func (r *Runtime) arrayproto_every(call FunctionCall) Value {
 	}
 	for k := int64(0); k < length; k++ {
 		idx := valueInt(k)
-		if val := getIdxIfPresent(o, idx); val != nil {
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 			fc.Arguments[0] = val
 			fc.Arguments[1] = idx
 			if !nilSafe(callbackFn(fc)).ToBoolean() {
@@ -780,7 +751,7 @@ func (r *Runtime) arrayproto_some(call FunctionCall) Value {
 	}
 	for k := int64(0); k < length; k++ {
 		idx := valueInt(k)
-		if val := getIdxIfPresent(o, idx); val != nil {
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 			fc.Arguments[0] = val
 			fc.Arguments[1] = idx
 			if nilSafe(callbackFn(fc)).ToBoolean() {
@@ -801,7 +772,7 @@ func (r *Runtime) arrayproto_forEach(call FunctionCall) Value {
 	}
 	for k := int64(0); k < length; k++ {
 		idx := valueInt(k)
-		if val := getIdxIfPresent(o, idx); val != nil {
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 			fc.Arguments[0] = val
 			fc.Arguments[1] = idx
 			callbackFn(fc)
@@ -824,7 +795,7 @@ func (r *Runtime) arrayproto_map(call FunctionCall) Value {
 			values := make([]Value, length)
 			for k := int64(0); k < length; k++ {
 				idx := valueInt(k)
-				if val := getIdxIfPresent(o, idx); val != nil {
+				if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 					fc.Arguments[0] = val
 					fc.Arguments[1] = idx
 					values[k] = nilSafe(callbackFn(fc))
@@ -836,7 +807,7 @@ func (r *Runtime) arrayproto_map(call FunctionCall) Value {
 	}
 	for k := int64(0); k < length; k++ {
 		idx := valueInt(k)
-		if val := getIdxIfPresent(o, idx); val != nil {
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 			fc.Arguments[0] = val
 			fc.Arguments[1] = idx
 			createDataPropertyOrThrow(a, idx, nilSafe(callbackFn(fc)))
@@ -860,7 +831,7 @@ func (r *Runtime) arrayproto_filter(call FunctionCall) Value {
 				var values []Value
 				for k := int64(0); k < length; k++ {
 					idx := valueInt(k)
-					if val := getIdxIfPresent(o, idx); val != nil {
+					if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 						fc.Arguments[0] = val
 						fc.Arguments[1] = idx
 						if nilSafe(callbackFn(fc)).ToBoolean() {
@@ -876,7 +847,7 @@ func (r *Runtime) arrayproto_filter(call FunctionCall) Value {
 		to := int64(0)
 		for k := int64(0); k < length; k++ {
 			idx := valueInt(k)
-			if val := getIdxIfPresent(o, idx); val != nil {
+			if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 				fc.Arguments[0] = val
 				fc.Arguments[1] = idx
 				if nilSafe(callbackFn(fc)).ToBoolean() {
@@ -909,7 +880,7 @@ func (r *Runtime) arrayproto_reduce(call FunctionCall) Value {
 		} else {
 			for ; k < length; k++ {
 				idx := valueInt(k)
-				if val := getIdxIfPresent(o, idx); val != nil {
+				if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 					fc.Arguments[0] = val
 					break
 				}
@@ -923,7 +894,7 @@ func (r *Runtime) arrayproto_reduce(call FunctionCall) Value {
 
 		for ; k < length; k++ {
 			idx := valueInt(k)
-			if val := getIdxIfPresent(o, idx); val != nil {
+			if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 				fc.Arguments[1] = val
 				fc.Arguments[2] = idx
 				fc.Arguments[0] = nilSafe(callbackFn(fc))
@@ -953,7 +924,7 @@ func (r *Runtime) arrayproto_reduceRight(call FunctionCall) Value {
 		} else {
 			for ; k >= 0; k-- {
 				idx := valueInt(k)
-				if val := getIdxIfPresent(o, idx); val != nil {
+				if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 					fc.Arguments[0] = val
 					break
 				}
@@ -967,7 +938,7 @@ func (r *Runtime) arrayproto_reduceRight(call FunctionCall) Value {
 
 		for ; k >= 0; k-- {
 			idx := valueInt(k)
-			if val := getIdxIfPresent(o, idx); val != nil {
+			if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
 				fc.Arguments[1] = val
 				fc.Arguments[2] = idx
 				fc.Arguments[0] = nilSafe(callbackFn(fc))
