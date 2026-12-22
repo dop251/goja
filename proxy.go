@@ -165,7 +165,7 @@ func (h *jsProxyHandler) proxyCall(trap proxyTrap, args ...Value) (Value, bool) 
 	if m := toMethod(r.getVStr(h.handler, unistring.String(trap.String()))); m != nil {
 		return m(FunctionCall{
 			This:      h.handler,
-			Arguments: args,
+			Arguments: nilSafeArgs(args),
 		}), true
 	}
 
@@ -925,7 +925,7 @@ func (p *proxyObject) apply(call FunctionCall) Value {
 	if p.call == nil {
 		panic(p.val.runtime.NewTypeError("proxy target is not a function"))
 	}
-	if v, ok := p.checkHandler().apply(p.target, nilSafe(call.This), call.Arguments); ok {
+	if v, ok := p.checkHandler().apply(p.target, call.This, call.Arguments); ok {
 		return v
 	}
 	return p.call(call)

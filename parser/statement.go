@@ -415,6 +415,8 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 						self.error(value.Idx0(), "Class constructor may not be an async method")
 					} else if generator {
 						self.error(value.Idx0(), "Class constructor may not be a generator")
+					} else if private {
+						self.error(value.Idx0(), "Class constructor may not be a private method")
 					}
 				} else if private {
 					self.error(value.Idx0(), "Class constructor may not be a private method")

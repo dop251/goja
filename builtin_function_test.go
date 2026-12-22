@@ -40,3 +40,15 @@ func TestFunctionBindNegativeLength(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestAsyncFunctionPrototypeConstructor(t *testing.T) {
+	const SCRIPT = `
+	const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
+	const desc = Object.getOwnPropertyDescriptor(AsyncFunction.prototype, "constructor");
+	assert.sameValue(desc.value, AsyncFunction, "value");
+	assert.sameValue(desc.writable, false, "writable");
+	assert.sameValue(desc.enumerable, false, "enumerable");
+	assert.sameValue(desc.configurable, true, "configurable");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

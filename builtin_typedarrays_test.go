@@ -3,6 +3,7 @@ package goja
 import (
 	"bytes"
 	"fmt"
+	"math/bits"
 	"testing"
 )
 
@@ -798,6 +799,239 @@ func TestTypedArrayMixBigInt(t *testing.T) {
 
 	class MyBig extends BigInt64Array {}
 	assert.sameValue(new MyBig(new BigUint64Array([1n]))[0], 1n, "BigInt source, BigInt subclass target");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestTypedArrayFromWithHoles(t *testing.T) {
+	const SCRIPT = `
+	assert(compareArray(Uint8Array.from({ length: 1 }, Boolean), [0]), "Boolean");
+	assert(compareArray(Uint8Array.from({ length: 1 }, Number), [0]), "Uint8Array Number");
+	assert(Number.isNaN(Float64Array.from({ length: 1 }, Number)[0]), "Float64Array Number");
+	assert(compareArray(Uint8Array.from({ length: 1 }, eval), [0]), "eval");
+	assert(compareArray(Uint8Array.from({ length: 1 }, String.fromCharCode), [0]), "String.fromCharCode");
+	assert(compareArray(Uint8Array.from({ length: 1 }, String), [0]), "String");
+	assert(compareArray(Uint8Array.from([,], Boolean), [0]), "sparse array Boolean");
+	assert(compareArray(new Uint8Array({ length: 1 }), [0]), "constructor array-like hole");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+
+	vm := New()
+	vm.Set("nilReturner", func(call FunctionCall) Value {
+		return nil
+	})
+	for _, script := range []string{
+		`Uint8Array.from({ length: 1 }, nilReturner)`,
+		`Uint8Array.from([1], nilReturner)`,
+		`Float64Array.from({ length: 1 }, nilReturner)`,
+		`Float64Array.from([1], nilReturner)`,
+	} {
+		v, err := vm.RunString(script)
+		if err != nil {
+			t.Fatalf("%s failed: %v", script, err)
+		}
+		if v == nil {
+			t.Fatalf("%s returned nil", script)
+		}
+	}
+}
+
+func TestTypedArrayOfNilArgument(t *testing.T) {
+	vm := New()
+	for _, tc := range []struct {
+		ctor string
+		want string
+	}{
+		{"Uint8Array", "0,2"},
+		{"Float64Array", "NaN,2"},
+	} {
+		ctor := vm.Get(tc.ctor)
+		ofVal, err := vm.RunString(tc.ctor + `.of`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ofFn, ok := AssertFunction(ofVal)
+		if !ok {
+			t.Fatalf("%s.of is not callable", tc.ctor)
+		}
+		res, err := ofFn(ctor, nil, intToValue(2))
+		if err != nil {
+			t.Fatalf("%s.of(nil, 2) returned error: %v", tc.ctor, err)
+		}
+		if res.String() != tc.want {
+			t.Fatalf("%s.of(nil, 2) = %q, want %q", tc.ctor, res.String(), tc.want)
+		}
+	}
+}
+
+func TestTypedArrayDetachedFindAndForEach(t *testing.T) {
+	const SCRIPT = `
+	{
+		const a = new Uint8Array([1, 2]);
+		const seen = [];
+		const res = a.find((v, i) => {
+			seen.push(v);
+			if (i === 0) {
+				a.buffer.transfer();
+				return false;
+			}
+			return true;
+		});
+		assert.sameValue(res, undefined, "find detached return");
+		assert.sameValue(seen.length, 2, "find seen length");
+		assert.sameValue(seen[0], 1, "find seen[0]");
+		assert.sameValue(seen[1], undefined, "find seen[1]");
+	}
+	{
+		const a = new Uint8Array([1, 2]);
+		const seen = [];
+		const res = a.findLast((v, i) => {
+			seen.push(v);
+			if (i === 1) {
+				a.buffer.transfer();
+				return false;
+			}
+			return true;
+		});
+		assert.sameValue(res, undefined, "findLast detached return");
+		assert.sameValue(seen.length, 2, "findLast seen length");
+		assert.sameValue(seen[0], 2, "findLast seen[0]");
+		assert.sameValue(seen[1], undefined, "findLast seen[1]");
+	}
+	{
+		const a = new Uint8Array([1, 2]);
+		const seen = [];
+		a.forEach((v, i) => {
+			seen.push(v);
+			if (i === 0) {
+				a.buffer.transfer();
+			}
+		});
+		assert.sameValue(seen.length, 2, "forEach seen length");
+		assert.sameValue(seen[0], 1, "forEach seen[0]");
+		assert.sameValue(seen[1], undefined, "forEach seen[1]");
+	}
+	// Ensure detached find/findLast returns undefined (not raw nil) to native consumers.
+	{
+		const a = new Uint8Array([1, 2]);
+		assert.sameValue([1].findIndex(Uint8Array.prototype.find.bind(a, (v, i) => {
+			if (i === 0) {
+				a.buffer.transfer();
+				return false;
+			}
+			return true;
+		})), -1, "find detached native consumer");
+	}
+	{
+		const a = new Uint8Array([1, 2]);
+		assert.sameValue([1].findIndex(Uint8Array.prototype.findLast.bind(a, (v, i) => {
+			if (i === 1) {
+				a.buffer.transfer();
+				return false;
+			}
+			return true;
+		})), -1, "findLast detached native consumer");
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+
+	vm := New()
+	for _, tc := range []struct {
+		name   string
+		method string
+		detach int
+	}{
+		{"find", "find", 0},
+		{"findLast", "findLast", 1},
+	} {
+		vm.Set("detachIdx", tc.detach)
+		ta, err := vm.RunString(`new Uint8Array([1, 2])`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vm.Set("ta", ta)
+		pred, err := vm.RunString(`(v, i) => { if (i === detachIdx) { ta.buffer.transfer(); return false; } return true; }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fnVal, err := vm.RunString(`Uint8Array.prototype.` + tc.method)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn, ok := AssertFunction(fnVal)
+		if !ok {
+			t.Fatalf("%s is not callable", tc.method)
+		}
+		res, err := fn(ta, pred)
+		if err != nil {
+			t.Fatalf("%s returned error: %v", tc.name, err)
+		}
+		if !IsUndefined(res) {
+			t.Fatalf("%s on detached buffer returned %#v, want undefined", tc.name, res)
+		}
+	}
+}
+
+func TestTypedArrayLengthOverflow32Bit(t *testing.T) {
+	if bits.UintSize != 32 {
+		t.Skip("requires a 32-bit int")
+	}
+	const SCRIPT = `
+	assert.throws(RangeError, function() {
+		new Uint32Array(1073741825);
+	});
+	assert.throws(RangeError, function() {
+		new Uint32Array(1073741824);
+	});
+	assert.throws(RangeError, function() {
+		new Float64Array(536870913);
+	});
+	assert.throws(RangeError, function() {
+		new Uint32Array(new ArrayBuffer(4), 0, 1073741825);
+	});
+	assert.throws(RangeError, function() {
+		new Uint8Array(new ArrayBuffer(2), 2, 2147483646);
+	});
+	assert.sameValue(new Uint32Array(new ArrayBuffer(4), 0, 1).length, 1);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDataViewLengthOverflow32Bit(t *testing.T) {
+	if bits.UintSize != 32 {
+		t.Skip("requires a 32-bit int")
+	}
+	const SCRIPT = `
+	assert.throws(RangeError, function() {
+		new DataView(new ArrayBuffer(16), 2, 2147483646);
+	});
+	const ab = new ArrayBuffer(16);
+	assert.sameValue(new DataView(ab, 2, 14).byteLength, 14);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestTypedArrayCopyWithinStaysInView(t *testing.T) {
+	const SCRIPT = `
+	const buf = new ArrayBuffer(8);
+	const all = new Uint8Array(buf);
+	all.set([1, 2, 3, 4, 5, 6, 7, 8]);
+	new Uint8Array(buf, 0, 4).copyWithin(2, 0);
+	assert(compareArray(all, [1, 2, 1, 2, 5, 6, 7, 8]), "Uint8Array");
+
+	const buf2 = new ArrayBuffer(16);
+	const all2 = new Uint8Array(buf2);
+	all2.set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+	new Uint16Array(buf2, 2, 3).copyWithin(1, 0);
+	assert(compareArray(all2, [1, 2, 3, 4, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16]), "Uint16Array with offset");
+
+	// count is 0, so a detached buffer must not cause a TypeError
+	const ta = new Uint8Array(4);
+	assert.sameValue(ta.copyWithin({valueOf() { ta.buffer.transfer(); return 4; }}, 0), ta, "count is 0");
+	const ta1 = new Uint8Array(4);
+	assert.throws(TypeError, () => {
+		ta1.copyWithin(0, {valueOf() { ta1.buffer.transfer(); return 1; }});
+	}, "count is greater than 0");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

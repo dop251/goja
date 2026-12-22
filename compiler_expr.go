@@ -1806,7 +1806,9 @@ func (e *compiledClassLiteral) processClassKey(expr ast.Expression) (privateName
 type clsElement struct {
 	key         unistring.String
 	privateName *privateName
-	initializer compiledExpr
+	// initializer is compiled later, in the funcClsInit scope created by
+	// compileFieldsAndStaticBlocks, so that super has the class home object.
+	initializer ast.Expression
 	body        *compiledFunctionLiteral
 	computed    bool
 }
@@ -1952,9 +1954,7 @@ func (e *compiledClassLiteral) emitGetter(putOnStack bool) {
 		case *ast.FieldDefinition:
 			privateName, key, computed := e.processClassKey(elt.Key)
 			var el clsElement
-			if elt.Initializer != nil {
-				el.initializer = e.c.compileExpression(elt.Initializer)
-			}
+			el.initializer = elt.Initializer
 			el.computed = computed
 			if computed {
 				if elt.Static {
@@ -2182,13 +2182,16 @@ func (e *compiledClassLiteral) compileFieldsAndStaticBlocks(elements []clsElemen
 			}
 			named := false
 			if init := elt.initializer; init != nil {
+				// Compile here rather than at class-definition time so super
+				// resolves against this initializer's home object.
+				compiled := e.c.compileExpression(init)
 				if !elt.computed {
-					e.c.emitNamedOrConst(init, elt.key)
+					e.c.emitNamedOrConst(compiled, elt.key)
 				} else {
-					if fn, ok := init.(*compiledFunctionLiteral); ok {
+					if fn, ok := compiled.(*compiledFunctionLiteral); ok {
 						named = fn.name == nil
 					}
-					e.c.emitExpr(init, true)
+					e.c.emitExpr(compiled, true)
 				}
 			} else {
 				e.c.emit(loadUndef)

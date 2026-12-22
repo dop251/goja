@@ -250,3 +250,37 @@ func TestSetDifferenceEvilStdIterator(t *testing.T) {
 	`
 	testScript(SCRIPT, intToValue(3), t)
 }
+
+func TestSetMethodsSetLikeSize(t *testing.T) {
+	const SCRIPT = `
+	// A set-like object may report an infinite size. Such an object is
+	// never smaller than this set, so only its has() method must be used.
+	const evens = {
+		size: Infinity,
+		has: x => x % 2 === 0,
+		keys() {
+			throw new Test262Error("keys() must not be called");
+		},
+	};
+	const s = new Set([1, 2, 3, 4]);
+	assert(compareArray([...s.intersection(evens)], [2, 4]), "intersection");
+	assert(compareArray([...s.difference(evens)], [1, 3]), "difference");
+	assert.sameValue(s.isSubsetOf(evens), false, "isSubsetOf");
+	assert.sameValue(new Set([2, 4]).isSubsetOf(evens), true, "isSubsetOf (subset)");
+	assert.sameValue(s.isSupersetOf(evens), false, "isSupersetOf");
+	assert.sameValue(s.isDisjointFrom(evens), false, "isDisjointFrom");
+	assert.sameValue(new Set([1, 3]).isDisjointFrom(evens), true, "isDisjointFrom (disjoint)");
+
+	// A finite size that does not fit into an int is valid too.
+	const big = {size: 2 ** 64, has: () => true, keys: () => [].values()};
+	assert.sameValue(s.isSubsetOf(big), true, "isSubsetOf (2**64)");
+	assert.sameValue(s.isSupersetOf(big), false, "isSupersetOf (2**64)");
+
+	// -Infinity is a negative size.
+	const negative = {size: -Infinity, has: () => true, keys: () => [].values()};
+	["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"].forEach(function(name) {
+		assert.throws(RangeError, () => s[name](negative), name);
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

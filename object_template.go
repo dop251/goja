@@ -119,6 +119,7 @@ func (o *templatedObject) getOwnPropStr(p unistring.String) Value {
 	}
 	if f := o.tmpl.props[p]; f != nil {
 		v := f(o.val.runtime)
+		o._prepareValues()
 		o.values[p] = v
 		return v
 	}
@@ -237,6 +238,7 @@ func (o *templatedObject) hasOwnPropertySym(s *Symbol) bool {
 func (o *templatedObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	existingVal := o.getOwnPropStr(name)
 	if v, ok := o._defineOwnProperty(name, nil, existingVal, descr, throw); ok {
+		o._prepareValues()
 		o.values[name] = v
 		if existingVal == nil {
 			o.materialisePropNames()
@@ -261,6 +263,7 @@ func (o *templatedObject) deleteStr(name unistring.String, throw bool) bool {
 		o.materialisePropNames()
 		o._delete(name)
 		if _, exists := o.tmpl.props[name]; exists {
+			o._prepareValues()
 			o.values[name] = nil // white hole
 		}
 	}
@@ -273,6 +276,7 @@ func (o *templatedObject) deleteSym(s *Symbol, throw bool) bool {
 }
 
 func (o *templatedObject) materialiseProps() {
+	o._prepareValues()
 	for name, f := range o.tmpl.props {
 		if _, exists := o.values[name]; !exists {
 			o.values[name] = f(o.val.runtime)
@@ -347,7 +351,7 @@ func (f *templatedFuncObject) assertCallable() (func(FunctionCall) Value, bool) 
 
 func (f *templatedFuncObject) vmCall(vm *vm, n int) {
 	var nf nativeFuncObject
-	nf.f = f.f
+	nf.callFn = f.f
 	nf.vmCall(vm, n)
 }
 
@@ -386,34 +390,101 @@ func (r *Runtime) newTemplatedArrayObject(tmpl *objectTemplate, obj *Object) *te
 	return o
 }
 
-func (a *templatedArrayObject) getLenProp() *valueProperty {
-	lenProp, _ := a.getOwnPropStr("length").(*valueProperty)
-	if lenProp == nil {
-		panic(a.val.runtime.NewTypeError("missing length property"))
+func (a *templatedArrayObject) getLengthProp() *valueProperty {
+	if prop, ok := a.values["length"].(*valueProperty); ok {
+		return prop
 	}
-	return lenProp
+	prop := &valueProperty{
+		value:    _positiveZero,
+		writable: true,
+	}
+	a._prepareValues()
+	a.values["length"] = prop
+	return prop
 }
 
-func (a *templatedArrayObject) _setOwnIdx(idx uint32) {
-	lenProp := a.getLenProp()
-	l := uint32(lenProp.value.ToInteger())
-	if idx >= l {
-		lenProp.value = intToValue(int64(idx) + 1)
+func (a *templatedArrayObject) getOwnPropStr(p unistring.String) Value {
+	if p == "length" {
+		return a.getLengthProp()
 	}
+	return a.templatedObject.getOwnPropStr(p)
 }
 
-func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
-	lenProp := a.getLenProp()
-	oldLen := uint32(lenProp.value.ToInteger())
-	if l == oldLen {
+func (a *templatedArrayObject) getStr(name unistring.String, receiver Value) Value {
+	if name == "length" {
+		prop, _ := a.values["length"].(*valueProperty)
+		if prop != nil {
+			return prop.value
+		}
+		return _positiveZero
+	}
+	return a.templatedObject.getStr(name, receiver)
+}
+
+func (a *templatedArrayObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
+	if name == "length" {
+		prop, _ := a.values["length"].(*valueProperty)
+		if prop != nil {
+			return prop.value, true
+		}
+		return _positiveZero, true
+	}
+	return a.templatedObject.hasAndGetStr(name, receiver)
+}
+
+func (a *templatedArrayObject) hasOwnPropertyStr(p unistring.String) bool {
+	if p == "length" {
 		return true
 	}
-	if !lenProp.writable {
-		a.val.runtime.typeErrorResult(throw, "length is not writable")
+	return a.templatedObject.hasOwnPropertyStr(p)
+}
+
+func (a *templatedArrayObject) deleteStr(name unistring.String, throw bool) bool {
+	if name == "length" {
+		// 'length' is non-configurable
+		a.val.runtime.typeErrorResult(throw, "Cannot delete property '%s' of %s", name, a.val.runtime.objectproto_toString(FunctionCall{This: a.val}))
 		return false
 	}
+	return a.templatedObject.deleteStr(name, throw)
+}
+
+func (a *templatedArrayObject) _setOwnIdx(idx uint32, name unistring.String, v Value, throw bool) bool {
+	lenProp := a.getLengthProp()
+	curLen := toUint32(lenProp.value)
+	if idx < curLen {
+		return a.templatedObject.setOwnStr(name, v, throw)
+	}
+	// There is no own property at idx, so the assignment is either handled by the prototype chain
+	// or it creates a new property, which is not allowed if 'length' is not writable.
+	if proto := a.proto(); proto != nil {
+		if res, handled := proto.self.setForeignStr(name, v, a.val, throw); handled {
+			return res
+		}
+	}
+	if !a.extensible {
+		a.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
+		return false
+	}
+	if !lenProp.writable {
+		a.val.runtime.typeErrorResult(throw, "Cannot add property %s, length is not writable", name)
+		return false
+	}
+	lenProp.value = intToValue(int64(idx) + 1)
+	// values are prepared because getLengthProp() was called earlier
+	a.values[name] = v
+	a.materialisePropNames()
+	names := copyNamesIfNeeded(a.propNames, 1)
+	a.propNames = append(names, name)
+	return true
+}
+
+func (a *templatedArrayObject) setLengthWithProp(lenProp *valueProperty, l uint32, throw bool) bool {
+	curLen := toUint32(lenProp.value)
+	if l == curLen {
+		return true
+	}
 	ret := true
-	if l < oldLen {
+	if l < curLen {
 		a.materialisePropNames()
 		a.fixPropOrder()
 		i := sort.Search(a.idxPropCount, func(idx int) bool {
@@ -431,53 +502,84 @@ func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
 	return ret
 }
 
+func (a *templatedArrayObject) setLength(l uint32, throw bool) bool {
+	lenProp := a.getLengthProp()
+	if !lenProp.writable {
+		a.val.runtime.typeErrorResult(throw, "length is not writable")
+		return false
+	}
+	return a.setLengthWithProp(lenProp, l, throw)
+}
+
 func (a *templatedArrayObject) setOwnStr(name unistring.String, value Value, throw bool) bool {
 	if name == "length" {
-		if !a.getLenProp().writable {
+		prop := a.getLengthProp()
+		if !prop.writable {
 			// OrdinarySetWithOwnDescriptor: a non-writable data property fails before any conversion.
 			a.val.runtime.typeErrorResult(throw, "length is not writable")
 			return false
 		}
-		return a.setLength(a.val.runtime.toLengthUint32(value), throw)
-	}
-	if !a.templatedObject.setOwnStr(name, value, throw) {
-		return false
+		return a.setLengthWithProp(prop, a.val.runtime.toLengthUint32(value), throw)
 	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._setOwnIdx(idx, name, value, throw)
 	}
-	return true
+
+	return a.templatedObject.setOwnStr(name, value, throw)
 }
 
 func (a *templatedArrayObject) setOwnIdx(p valueInt, v Value, throw bool) bool {
-	if !a.templatedObject.setOwnStr(p.string(), v, throw) {
-		return false
-	}
 	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._setOwnIdx(idx, p.string(), v, throw)
 	}
-	return true
+
+	return a.templatedObject.setOwnStr(p.string(), v, throw)
 }
 
 func (a *templatedArrayObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	if name == "length" {
-		return a.val.runtime.defineArrayLength(a.getLenProp(), descr, a.setLength, throw)
-	}
-	if !a.templatedObject.defineOwnPropertyStr(name, descr, throw) {
-		return false
+		lenProp := a.getLengthProp()
+		return a.val.runtime.defineArrayLength(a.val.runtime.toLengthUint32(lenProp.value), &lenProp.writable, descr, a.setLength, throw)
 	}
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._defineIdxProperty(idx, name, descr, throw)
 	}
-	return true
+
+	return a.templatedObject.defineOwnPropertyStr(name, descr, throw)
+}
+
+func (a *templatedArrayObject) _defineIdxProperty(idx uint32, name unistring.String, desc PropertyDescriptor, throw bool) bool {
+	existing := a.templatedObject.getOwnPropStr(name)
+	prop, ok := a.baseObject._defineOwnProperty(name, nil, existing, desc, throw)
+	if ok {
+		lenProp := a.getLengthProp()
+		curLen := toUint32(lenProp.value)
+		if idx >= curLen {
+			if !lenProp.writable {
+				a.val.runtime.typeErrorResult(throw, "length is not writable")
+				return false
+			}
+			lenProp.value = intToValue(int64(idx) + 1)
+		}
+		// values are prepared because getLengthProp() was called earlier
+		a.values[name] = prop
+		if existing == nil {
+			a.materialisePropNames()
+			names := copyNamesIfNeeded(a.propNames, 1)
+			a.propNames = append(names, name)
+		}
+	}
+	return ok
 }
 
 func (a *templatedArrayObject) defineOwnPropertyIdx(p valueInt, desc PropertyDescriptor, throw bool) bool {
-	if !a.templatedObject.defineOwnPropertyStr(p.string(), desc, throw) {
-		return false
-	}
+	name := p.string()
 	if idx := toIdx(p); idx != math.MaxUint32 {
-		a._setOwnIdx(idx)
+		return a._defineIdxProperty(idx, name, desc, throw)
+	}
+
+	if !a.templatedObject.defineOwnPropertyStr(name, desc, throw) {
+		return false
 	}
 	return true
 }

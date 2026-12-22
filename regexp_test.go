@@ -629,6 +629,20 @@ func TestRegexpConsecutiveMatchCache(t *testing.T) {
 	}
 }
 
+func TestRegexpExecResultKeyOrder(t *testing.T) {
+	// RegExpBuiltinExec creates "index", then "input", then "groups"
+	const SCRIPT = `
+	var keys = [
+		Object.keys(/b/.exec("abc")),
+		Object.keys("abc".match(/(?<x>b)/)),
+		Object.keys(/a/y.exec("aaa")),
+		Object.keys([..."abab".matchAll(/b/g)][1]),
+	];
+	keys.map(function(k) { return k.join(); }).join(" | ");
+	`
+	testScript(SCRIPT, asciiString("0,index,input,groups | 0,1,index,input,groups | 0,index,input,groups | 0,index,input,groups"), t)
+}
+
 func TestRegexpMatchAll(t *testing.T) {
 	const SCRIPT = `
 	(function test(unicode) {
