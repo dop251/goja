@@ -79,6 +79,11 @@ func (d *destructKeyedSource) hasAndGetStr(name unistring.String, receiver Value
 	return d.w().hasAndGetStr(name, receiver)
 }
 
+func (d *destructKeyedSource) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	d.recordKey(idx.toString())
+	return d.w().hasAndGetIdx(idx, receiver)
+}
+
 func (d *destructKeyedSource) getOwnPropIdx(v valueInt) Value {
 	d.recordKey(v.toString())
 	return d.w().getOwnPropIdx(v)

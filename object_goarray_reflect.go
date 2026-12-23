@@ -125,6 +125,13 @@ func (o *objectGoArrayReflect) hasAndGetStr(name unistring.String, receiver Valu
 	return o.hasAndGetOwnStr(name, ownProp, receiver)
 }
 
+func (o *objectGoArrayReflect) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if idx := toIntStrict(int64(idx)); idx >= 0 && idx < o.fieldsValue.Len() {
+		return o._getIdx(idx), true
+	}
+	return o.objectGoReflect.hasAndGetStr(idx.string(), receiver)
+}
+
 func (o *objectGoArrayReflect) getStr(name unistring.String, receiver Value) Value {
 	var ownProp Value
 	if name == "length" {

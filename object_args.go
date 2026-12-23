@@ -17,15 +17,7 @@ type mappedProperty struct {
 // object itself.
 func (a *argumentsObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
 	if mapped, ok := a.values[name].(*mappedProperty); ok {
-		if mapped.writable && mapped.enumerable && mapped.configurable {
-			return *mapped.v, true
-		}
-		return &valueProperty{
-			value:        *mapped.v,
-			writable:     mapped.writable,
-			configurable: mapped.configurable,
-			enumerable:   mapped.enumerable,
-		}, true
+		return *mapped.v, true
 	}
 	return a.baseObject.hasAndGetStr(name, receiver)
 }

@@ -135,6 +135,7 @@ type proxyHandler interface {
 	// reports whether the handler performed the combined lookup; if false, the caller must
 	// perform the HasProperty and Get steps separately (see proxyObject.hasAndGetStr).
 	hasAndGetStr(target *Object, prop unistring.String, receiver Value) (value Value, exists bool, handled bool)
+	hasAndGetIdx(target *Object, prop valueInt, receiver Value) (value Value, exists bool, handled bool)
 
 	setStr(target *Object, prop unistring.String, value Value, receiver Value) (bool, bool)
 	setIdx(target *Object, prop valueInt, value Value, receiver Value) (bool, bool)
@@ -252,6 +253,11 @@ func (h *jsProxyHandler) getSym(target *Object, prop *Symbol, receiver Value) (V
 func (h *jsProxyHandler) hasAndGetStr(*Object, unistring.String, Value) (Value, bool, bool) {
 	// There is no combined has+get trap for JS handlers: the HasProperty and Get steps must be
 	// performed as separate trap calls, so report the combined lookup as not handled.
+	return nil, false, false
+}
+
+func (h *jsProxyHandler) hasAndGetIdx(*Object, valueInt, Value) (Value, bool, bool) {
+	// see hasAndGetStr
 	return nil, false, false
 }
 
@@ -486,6 +492,26 @@ func (p *proxyObject) hasAndGetStr(name unistring.String, receiver Value) (Value
 	}
 	if p.hasPropertyStr(name) {
 		return nilSafe(p.getStr(name, receiver)), true
+	}
+	return nil, false
+}
+
+func (p *proxyObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	target := p.target
+	if receiver == nil {
+		receiver = p.val
+	}
+	if v, exists, ok := p.checkHandler().hasAndGetIdx(target, idx, receiver); ok {
+		targetProp := target.self.getOwnPropIdx(idx)
+		if !exists {
+			p.proxyHasChecks(targetProp, target, idx)
+			return nil, false
+		}
+		p.proxyGetChecks(targetProp, v, idx)
+		return v, true
+	}
+	if p.hasPropertyIdx(idx) {
+		return nilSafe(p.getIdx(idx, receiver)), true
 	}
 	return nil, false
 }

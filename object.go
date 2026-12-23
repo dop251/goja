@@ -172,6 +172,8 @@ type objectImpl interface {
 	// The receiver has the same meaning as in getStr: if nil, the property accessor (if any) is
 	// called with the object where the property is found.
 	hasAndGetStr(name unistring.String, receiver Value) (Value, bool)
+	// hasAndGetIdx is the same as hasAndGetStr, for an integer property.
+	hasAndGetIdx(idx valueInt, receiver Value) (Value, bool)
 
 	setOwnStr(p unistring.String, v Value, throw bool) bool
 	setOwnIdx(p valueInt, v Value, throw bool) bool
@@ -399,7 +401,7 @@ func (o *baseObject) hasAndGetStr(name unistring.String, receiver Value) (Value,
 			if receiver == nil {
 				receiver = o.val
 			}
-			return vp.get(receiver), true
+			return nilSafe(vp.get(receiver)), true
 		}
 		return prop, true
 	}
@@ -429,7 +431,7 @@ func (o *baseObject) hasAndGetOwnStr(name unistring.String, own Value, receiver 
 			if receiver == nil {
 				receiver = o.val
 			}
-			return vp.get(receiver), true
+			return nilSafe(vp.get(receiver)), true
 		}
 		return own, true
 	}
@@ -438,6 +440,31 @@ func (o *baseObject) hasAndGetOwnStr(name unistring.String, own Value, receiver 
 			receiver = o.val
 		}
 		return o.prototype.self.hasAndGetStr(name, receiver)
+	}
+	return nil, false
+}
+
+func (o *baseObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	return o.val.self.hasAndGetStr(idx.string(), receiver)
+}
+
+// hasAndGetOwnIdx is the same as hasAndGetOwnStr, for an integer property.
+// own must be the result of o.getOwnPropIdx(idx).
+func (o *baseObject) hasAndGetOwnIdx(idx valueInt, own Value, receiver Value) (Value, bool) {
+	if own != nil {
+		if vp, ok := own.(*valueProperty); ok {
+			if receiver == nil {
+				receiver = o.val
+			}
+			return nilSafe(vp.get(receiver)), true
+		}
+		return own, true
+	}
+	if o.prototype != nil {
+		if receiver == nil {
+			receiver = o.val
+		}
+		return o.prototype.self.hasAndGetIdx(idx, receiver)
 	}
 	return nil, false
 }

@@ -906,6 +906,56 @@ func TestArrayCircularReferenceComparison(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestArrayMethodsSkipHolesOfProxy(t *testing.T) {
+	const SCRIPT = `
+	var log = [];
+	var p = new Proxy([1, , 3], {
+		has: function(t, k) { log.push("has " + String(k)); return k in t; },
+		get: function(t, k) { if (typeof k === "string") log.push("get " + k); return t[k]; }
+	});
+	var res = [
+		Array.prototype.every.call(p, function(x) { return x; }),
+		Array.prototype.some.call(p, function(x) { return x === undefined; }),
+		Array.prototype.filter.call(p, function() { return true; }).length,
+		1 in Array.prototype.map.call(p, function(x) { return x; }),
+		Array.prototype.reduce.call(p, function(a, x) { return a + x; }),
+		Array.prototype.reduceRight.call(p, function(a, x) { return a + x; }),
+		1 in Array.prototype.slice.call(p),
+	];
+	var c = [].concat(p);
+	res.push(c.length, 1 in c);
+	var n = 0;
+	Array.prototype.forEach.call(p, function() { n++; });
+	res.push(n);
+	// Without an initial value, reduce and reduceRight throw if there are only holes.
+	var holes = new Proxy([, , ,], {});
+	["reduce", "reduceRight"].forEach(function(name) {
+		try {
+			res.push(Array.prototype[name].call(holes, function() { return "called"; }));
+		} catch (e) {
+			res.push(e.name);
+		}
+	});
+	// The proxy is only on the prototype chain.
+	var a = [1, , 3];
+	Object.setPrototypeOf(a, new Proxy([], { get: function(t, k, r) { return Reflect.get(t, k, r); } }));
+	res.push(a.every(function(x) { return x; }));
+	// HasProperty comes first, Get only follows if the property exists.
+	log.length = 0;
+	Array.prototype.forEach.call(p, function() {});
+	res.push(log.join());
+	log.length = 0;
+	[].concat(p);
+	res.push(log.join());
+	// at() only does Get.
+	log.length = 0;
+	Array.prototype.at.call(p, 1);
+	res.push(log.join());
+	res.join("|");
+	`
+	testScript(SCRIPT, asciiString("true|false|2|false|4|4|false|3|false|2|TypeError|TypeError|true|get length,has 0,get 0,has 1,has 2,get 2|get length,has 0,get 0,has 1,has 2,get 2|get length,get 1"), t)
+}
+
 func TestArrayWithReadsLengthBeforeIndex(t *testing.T) {
 	const SCRIPT = `
 	var log = [];

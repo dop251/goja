@@ -133,6 +133,10 @@ func (a *sparseArrayObject) hasAndGetStr(name unistring.String, receiver Value) 
 	return a.hasAndGetOwnStr(name, a.getOwnPropStr(name), receiver)
 }
 
+func (a *sparseArrayObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	return a.hasAndGetOwnIdx(idx, a.getOwnPropIdx(idx), receiver)
+}
+
 func (a *sparseArrayObject) getOwnPropStr(name unistring.String) Value {
 	if idx := strToArrayIdx(name); idx != math.MaxUint32 {
 		return a._getIdx(idx)

@@ -1191,6 +1191,11 @@ func (a *typedArrayObject) hasAndGetStr(name unistring.String, receiver Value) (
 	return a.hasAndGetOwnStr(name, a.baseObject.getOwnPropStr(name), receiver)
 }
 
+func (a *typedArrayObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	v := a._getIdx(toIntClamp(int64(idx)))
+	return v, v != nil
+}
+
 func (a *typedArrayObject) getStr(name unistring.String, receiver Value) Value {
 	idx, ok := strToIntNum(name)
 	if ok {

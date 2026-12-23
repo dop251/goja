@@ -574,6 +574,73 @@ func TestObjectGetIdx(t *testing.T) {
 	}
 }
 
+func TestHasAndGetIdx(t *testing.T) {
+	vm := New()
+	// Inherited accessors: 5 returns its receiver, 6 returns nil from Go.
+	proto := vm.NewObject()
+	getter := func(f func(FunctionCall) Value) Value { return vm.ToValue(f) }
+	if err := proto.DefineAccessorProperty("5", getter(func(call FunctionCall) Value { return call.This }), nil, FLAG_TRUE, FLAG_TRUE); err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.DefineAccessorProperty("6", getter(func(FunctionCall) Value { return nil }), nil, FLAG_TRUE, FLAG_TRUE); err != nil {
+		t.Fatal(err)
+	}
+	vm.Set("proto", proto)
+	receiver := vm.NewObject()
+	vm.Set("goArray", &[3]int{1, 2, 3})
+	vm.Set("goSlice", []interface{}{1, nil, 3})
+	vm.Set("goSliceReflect", []string{"a", "", "c"})
+	vm.Set("goMap", map[string]interface{}{"0": 1, "2": nil})
+	vm.Set("goMapReflect", map[int]string{0: "a", 2: "c"})
+	vm.Set("dynObject", vm.NewDynamicObject(&testDynObject{r: vm, m: map[string]Value{"0": valueInt(1), "2": _undefined}}))
+	vm.Set("dynArray", vm.NewDynamicArray(&testDynArray{r: vm, a: []Value{valueInt(1), nil, valueInt(3)}}))
+
+	for _, expr := range []string{
+		`[1, , undefined]`,
+		`Object.defineProperty([1, , 3], 0, {get: function() { return this; }})`,
+		`(function() { var a = [1, , 3]; a[100000] = 1; return a; })()`,
+		`({0: 1, 2: undefined})`,
+		`Object.defineProperty({}, 0, {get: function() { return this; }})`,
+		`({})`,
+		`Object.create({0: 1})`,
+		`(function() { return arguments; })(1, undefined)`,
+		`(function(a, b) { Object.defineProperty(arguments, 0, {enumerable: false}); a = 2; return arguments; })(1, 2)`,
+		`Object("abc")`,
+		`new Uint8Array([1, 2, 3])`,
+		`(function() {})`,
+		`new Error()`,
+		`new Proxy([1, , 3], {})`,
+		`new Proxy([1, , 3], {has: function() { return true; }})`,
+		`new Proxy([1, , 3], {get: function() { return 1; }})`,
+		`goArray`, `goSlice`, `goSliceReflect`, `goMap`, `goMapReflect`, `dynObject`, `dynArray`,
+	} {
+		for _, protoExpr := range []string{"", "proto", "new Proxy(proto, {})", "Object.create(new Proxy(proto, {}))"} {
+			script := "(" + expr + ")"
+			if protoExpr != "" {
+				script = "Object.setPrototypeOf(" + script + ", " + protoExpr + ")"
+			}
+			v, err := vm.RunString(script)
+			if err != nil {
+				t.Fatalf("%s: %v", script, err)
+			}
+			o := v.(*Object)
+			for _, idx := range []valueInt{-1, 0, 1, 2, 3, 5, 6} {
+				for _, rcv := range []Value{nil, receiver} {
+					var expected Value
+					expectedExists := o.self.hasPropertyIdx(idx)
+					if expectedExists {
+						expected = nilSafe(o.self.getIdx(idx, rcv))
+					}
+					val, exists := o.self.hasAndGetIdx(idx, rcv)
+					if exists != expectedExists || (val == nil) != (expected == nil) || val != nil && !val.SameAs(expected) {
+						t.Errorf("%s, %d, receiver %v: got (%v, %t), expected (%v, %t)", script, idx, rcv, val, exists, expected, expectedExists)
+					}
+				}
+			}
+		}
+	}
+}
+
 func BenchmarkPut(b *testing.B) {
 	v := &Object{}
 

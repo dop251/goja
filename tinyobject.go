@@ -232,6 +232,19 @@ func (o *tinyObject) hasAndGetStr(name unistring.String, receiver Value) (Value,
 	return nil, false
 }
 
+func (o *tinyObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	if toIdx(idx) == math.MaxUint32 {
+		return o.hasAndGetStr(idx.string(), receiver)
+	}
+	if o.prototype != nil {
+		if receiver == nil {
+			receiver = o.val
+		}
+		return o.prototype.self.hasAndGetIdx(idx, receiver)
+	}
+	return nil, false
+}
+
 func (o *tinyObject) getIdx(idx valueInt, receiver Value) Value {
 	if n := toIdx(idx); n == math.MaxUint32 {
 		return o.getStr(idx.string(), receiver)
