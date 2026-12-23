@@ -39,9 +39,16 @@ Any integer property key or a string property key that can be parsed into an int
 ones) is treated as an index and passed to the trap methods of the DynamicArray. Note this is different from
 the regular ECMAScript arrays which only support positive indexes up to 2^32-1.
 
-DynamicArray cannot be sparse, i.e. hasOwnProperty(num) will return true for num >= 0 && num < Len(). Deleting
-such a property is equivalent to setting it to undefined. Note that this creates a slight peculiarity because
-hasOwnProperty() will still return true, even after deletion.
+DynamicArray is not sparse: indexes 0 <= idx < Len() always exist, even when Get() returns nil (which
+is treated as undefined). Deleting such an index is equivalent to setting it to undefined, so
+hasOwnProperty() will still return true for it.
+
+Property lookups for integer keys (including negative and out-of-range ones) always call Get() and never
+consult the prototype chain; a nil result is treated as undefined. HasProperty and hasOwnProperty report
+true only for 0 <= idx < Len(), whereas fused HasProperty+Get lookups (e.g. GetBinding) call Get() for any
+integer key and return undefined if it returns nil. Therefore hasProperty() and fused lookups may disagree
+for out-of-range integer keys. Non-integer string keys other than "length" are not own properties and may be
+resolved through the prototype chain.
 
 Note that Runtime.ToValue() does not have any special treatment for DynamicArray. The only way to create
 a dynamic array is by using the Runtime.NewDynamicArray() method. This is done deliberately to avoid
@@ -51,9 +58,9 @@ type DynamicArray interface {
 	// Len returns the current array length.
 	Len() int
 	// Get an item at index idx. Note that idx may be any integer, negative or beyond the current length.
-	// The handler should return nil in such cases as the property is considering as not existing.
-	// The GetBinding flow which fuses HasProperty and Get treats such properties as missing and walks the
-	// prototype chain instead of calling Get.
+	// It is called for all integer property lookups and a nil return is treated as undefined. Integer
+	// property lookups never consult the prototype chain. HasProperty and hasOwnProperty report true only
+	// for 0 <= idx < Len(), whereas fused has+get lookups call Get and return undefined if it returns nil.
 	Get(idx int) Value
 	// Set an item at index idx. Note that idx may be any integer, negative or beyond the current length.
 	// The expected behaviour when it's beyond length is that the array's length is increased to accommodate
@@ -347,15 +354,23 @@ func (o *baseDynamicObject) setForeignSym(p *Symbol, v, receiver Value, throw bo
 	return false, false
 }
 
+func (o *baseDynamicObject) hasAndGetParentStr(name unistring.String, receiver Value) (Value, bool) {
+	if o.prototype != nil {
+		if receiver == nil {
+			receiver = o.val
+		}
+		return o.prototype.self.hasAndGetStr(name, receiver)
+	}
+	return nil, false
+
+}
+
 // Use Get as the fused hasAndGet. Treat nil result as an indication that the property does not exist
 func (o *dynamicObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
 	if v := o.d.Get(name.String()); v != nil {
 		return v, true
 	}
-	if o.prototype != nil {
-		return o.prototype.self.hasAndGetStr(name, receiver)
-	}
-	return nil, false
+	return o.hasAndGetParentStr(name, receiver)
 }
 
 func (o *dynamicObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
@@ -610,21 +625,22 @@ func (a *dynamicArray) className() string {
 	return classArray
 }
 
+func (a *dynamicArray) _getIdx(idx int) Value {
+	return nilSafe(a.a.Get(idx))
+}
+
 func (a *dynamicArray) getStr(p unistring.String, receiver Value) Value {
 	if p == "length" {
 		return intToValue(int64(a.a.Len()))
 	}
 	if idx, ok := strToInt(p); ok {
-		return a.a.Get(idx)
+		return a._getIdx(idx)
 	}
 	return a.getParentStr(p, receiver)
 }
 
 func (a *dynamicArray) getIdx(p valueInt, receiver Value) Value {
-	if val := a.getOwnPropIdx(p); val != nil {
-		return val
-	}
-	return a.getParentIdx(p, receiver)
+	return a._getIdx(toIntStrict(int64(p)))
 }
 
 func (a *dynamicArray) getOwnPropStr(u unistring.String) Value {
@@ -635,13 +651,13 @@ func (a *dynamicArray) getOwnPropStr(u unistring.String) Value {
 		}
 	}
 	if idx, ok := strToInt(u); ok {
-		return a.a.Get(idx)
+		return a._getIdx(idx)
 	}
 	return nil
 }
 
 func (a *dynamicArray) getOwnPropIdx(v valueInt) Value {
-	return a.a.Get(toIntStrict(int64(v)))
+	return a._getIdx(toIntStrict(int64(v)))
 }
 
 func (a *dynamicArray) _setLen(v Value, throw bool) bool {
@@ -689,28 +705,22 @@ func (a *dynamicArray) hasAndGetStr(name unistring.String, receiver Value) (Valu
 	}
 
 	if idx, ok := strToInt(name); ok {
-		if a._has(idx) {
-			return a.a.Get(idx), true
-		}
+		return a._getIdx(idx), true
 	}
 
-	if a.prototype != nil {
-		return a.prototype.self.hasAndGetStr(name, receiver)
-	}
-
-	return nil, false
+	return a.hasAndGetParentStr(name, receiver)
 }
 
 func (a *dynamicArray) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
-	if i := toIntStrict(int64(idx)); a._has(i) {
-		return nilSafe(a.a.Get(i)), true
-	}
-	return a.hasAndGetParentIdx(idx, receiver)
+	return a._getIdx(toIntStrict(int64(idx))), true
 }
 
 func (a *dynamicArray) hasPropertyStr(u unistring.String) bool {
-	if a.hasOwnPropertyStr(u) {
+	if u == "length" {
 		return true
+	}
+	if idx, ok := strToInt(u); ok {
+		return a._has(idx)
 	}
 	if proto := a.prototype; proto != nil {
 		return proto.self.hasPropertyStr(u)
@@ -719,13 +729,7 @@ func (a *dynamicArray) hasPropertyStr(u unistring.String) bool {
 }
 
 func (a *dynamicArray) hasPropertyIdx(idx valueInt) bool {
-	if a.hasOwnPropertyIdx(idx) {
-		return true
-	}
-	if proto := a.prototype; proto != nil {
-		return proto.self.hasPropertyIdx(idx)
-	}
-	return false
+	return a.hasOwnPropertyIdx(idx)
 }
 
 func (a *dynamicArray) _has(idx int) bool {

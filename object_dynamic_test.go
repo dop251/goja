@@ -3,6 +3,8 @@ package goja
 import (
 	"sync"
 	"testing"
+
+	"github.com/dop251/goja/unistring"
 )
 
 type testDynObject struct {
@@ -224,7 +226,11 @@ func TestDynamicArray(t *testing.T) {
 	assert(compareArray(a, [1,2,3]), "sort: "+a);
 
 	assert.sameValue(a[-1], 3);
+	assert(!(-1 in a), "-1 not in a");
+	assert(!Object.prototype.hasOwnProperty.call(a, -1), "hasOwnProperty(-1)");
 	assert.sameValue(a[-4], undefined);
+	assert(!(-4 in a), "-4 not in a");
+	assert(!Object.prototype.hasOwnProperty.call(a, -4), "hasOwnProperty(-4)");
 
 	assert.throws(TypeError, function() {
 		"use strict";
@@ -242,6 +248,76 @@ func TestDynamicArray(t *testing.T) {
 	}, "define prop");
 
 	`, _undefined, t)
+}
+
+func TestDynamicHasAndGetStr(t *testing.T) {
+	vm := New()
+	proto := vm.NewObject()
+	if err := proto.DefineAccessorProperty("x", vm.ToValue(func(call FunctionCall) Value { return call.This }), nil, FLAG_TRUE, FLAG_TRUE); err != nil {
+		t.Fatal(err)
+	}
+	dynObj := vm.NewDynamicObject(&testDynObject{r: vm, m: make(map[string]Value)})
+	if err := dynObj.SetPrototype(proto); err != nil {
+		t.Fatal(err)
+	}
+	dynArr := vm.NewDynamicArray(&testDynArray{r: vm, a: []Value{nil, valueInt(2)}})
+	if err := dynArr.SetPrototype(proto); err != nil {
+		t.Fatal(err)
+	}
+	vm.Set("dynObj", dynObj)
+	vm.Set("dynArr", dynArr)
+	const SCRIPT = `
+	var gotObj, gotArr;
+	with (dynObj) { gotObj = x; }
+	with (dynArr) { gotArr = x; }
+	[gotObj === dynObj, gotArr === dynArr].join();
+	`
+	vm.testScript(SCRIPT, asciiString("true,true"), t)
+
+	// An existing nil element must be returned as undefined rather than a nil Value.
+	val, exists := dynArr.self.hasAndGetStr("0", nil)
+	if !exists || val == nil || !val.SameAs(_undefined) {
+		t.Errorf("dynamicArray: hasAndGetStr(0) = (%v, %t), expected (undefined, true)", val, exists)
+	}
+	// A non-nil result from Get() for a negative index is treated as the property value.
+	val, exists = dynArr.self.hasAndGetStr("-1", nil)
+	if !exists || val == nil || !val.SameAs(valueInt(2)) {
+		t.Errorf("dynamicArray: hasAndGetStr(-1) = (%v, %t), expected (2, true)", val, exists)
+	}
+	// Integer lookups never consult the prototype chain.
+	if err := proto.DefineAccessorProperty("5", vm.ToValue(func(call FunctionCall) Value { return vm.ToValue("proto") }), nil, FLAG_TRUE, FLAG_TRUE); err != nil {
+		t.Fatal(err)
+	}
+	val, exists = dynArr.self.hasAndGetStr(unistring.String("5"), nil)
+	if !exists || val == nil || !val.SameAs(_undefined) {
+		t.Errorf("dynamicArray: hasAndGetStr(5) = (%v, %t), expected (undefined, true)", val, exists)
+	}
+	val, exists = dynArr.self.hasAndGetIdx(5, nil)
+	if !exists || val == nil || !val.SameAs(_undefined) {
+		t.Errorf("dynamicArray: hasAndGetIdx(5) = (%v, %t), expected (undefined, true)", val, exists)
+	}
+	if dynArr.self.hasPropertyIdx(5) || dynArr.self.hasOwnPropertyIdx(5) {
+		t.Error("dynamicArray: out-of-range index should not be reported as an existing property")
+	}
+	if v := dynArr.self.getOwnPropIdx(5); v == nil || !v.SameAs(_undefined) {
+		t.Errorf("dynamicArray: getOwnPropIdx(5) = %v, expected undefined", v)
+	}
+	if v := dynArr.self.getOwnPropStr(unistring.String("5")); v == nil || !v.SameAs(_undefined) {
+		t.Errorf("dynamicArray: getOwnPropStr(5) = %v, expected undefined", v)
+	}
+	const SCRIPT2 = `
+	[
+		dynArr[0],
+		dynArr[-1],
+		dynArr[5],
+		0 in dynArr,
+		-1 in dynArr,
+		5 in dynArr,
+		Object.prototype.hasOwnProperty.call(dynArr, 0),
+		Object.prototype.hasOwnProperty.call(dynArr, 5),
+	].join();
+	`
+	vm.testScript(SCRIPT2, asciiString(",2,,true,false,false,true,false"), t)
 }
 
 func TestDynamicArrayDefineLength(t *testing.T) {

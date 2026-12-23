@@ -612,7 +612,7 @@ func TestHasAndGetIdx(t *testing.T) {
 		`new Proxy([1, , 3], {})`,
 		`new Proxy([1, , 3], {has: function() { return true; }})`,
 		`new Proxy([1, , 3], {get: function() { return 1; }})`,
-		`goArray`, `goSlice`, `goSliceReflect`, `goMap`, `goMapReflect`, `dynObject`, `dynArray`,
+		`goArray`, `goSlice`, `goSliceReflect`, `goMap`, `goMapReflect`, `dynObject`,
 	} {
 		for _, protoExpr := range []string{"", "proto", "new Proxy(proto, {})", "Object.create(new Proxy(proto, {}))"} {
 			script := "(" + expr + ")"

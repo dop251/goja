@@ -956,6 +956,35 @@ func TestArrayMethodsSkipHolesOfProxy(t *testing.T) {
 	testScript(SCRIPT, asciiString("true|false|2|false|4|4|false|3|false|2|TypeError|TypeError|true|get length,has 0,get 0,has 1,has 2,get 2|get length,has 0,get 0,has 1,has 2,get 2|get length,get 1"), t)
 }
 
+func TestArrayIndexOfNilValue(t *testing.T) {
+	vm := New()
+	// An existing inherited property whose Go accessor returns nil has the value undefined.
+	proto := vm.NewObject()
+	if err := proto.DefineAccessorProperty("0", vm.ToValue(func(FunctionCall) Value { return nil }), nil, FLAG_TRUE, FLAG_TRUE); err != nil {
+		t.Fatal(err)
+	}
+	obj := vm.NewObject()
+	if err := obj.Set("length", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := obj.SetPrototype(proto); err != nil {
+		t.Fatal(err)
+	}
+	vm.Set("obj", obj)
+	vm.Set("dyn", vm.NewDynamicArray(&testDynArray{r: vm, a: []Value{nil}}))
+	const SCRIPT = `
+	[
+		Array.prototype.indexOf.call(obj, undefined),
+		Array.prototype.lastIndexOf.call(obj, undefined),
+		Array.prototype.indexOf.call(obj, null),
+		Array.prototype.lastIndexOf.call(obj, null),
+		Array.prototype.indexOf.call(dyn, undefined),
+		Array.prototype.lastIndexOf.call(dyn, undefined),
+	].join();
+	`
+	vm.testScript(SCRIPT, asciiString("0,0,-1,-1,0,0"), t)
+}
+
 func TestArrayWithReadsLengthBeforeIndex(t *testing.T) {
 	const SCRIPT = `
 	var log = [];

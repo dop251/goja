@@ -611,11 +611,9 @@ func (r *Runtime) arrayproto_indexOf(call FunctionCall) Value {
 
 	for ; n < length; n++ {
 		idx := valueInt(n)
-		if o.self.hasPropertyIdx(idx) {
-			if val := o.self.getIdx(idx, nil); val != nil {
-				if searchElement.StrictEquals(val) {
-					return idx
-				}
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
+			if searchElement.StrictEquals(val) {
+				return idx
 			}
 		}
 	}
@@ -708,11 +706,9 @@ func (r *Runtime) arrayproto_lastIndexOf(call FunctionCall) Value {
 
 	for k := fromIndex; k >= 0; k-- {
 		idx := valueInt(k)
-		if o.self.hasPropertyIdx(idx) {
-			if val := o.self.getIdx(idx, nil); val != nil {
-				if searchElement.StrictEquals(val) {
-					return idx
-				}
+		if val, exists := o.self.hasAndGetIdx(idx, nil); exists {
+			if searchElement.StrictEquals(val) {
+				return idx
 			}
 		}
 	}
