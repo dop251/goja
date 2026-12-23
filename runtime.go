@@ -2445,7 +2445,7 @@ func (r *Runtime) wrapJSFunc(fn Callable, typ reflect.Type) func(args []reflect.
 				if ex, ok := err.(*Exception); ok {
 					if exo, ok := ex.val.(*Object); ok {
 						if v := exo.self.getStr("value", nil); v != nil {
-							if v.ExportType().AssignableTo(reflectTypeError) {
+							if et := v.ExportType(); et != nil && et.AssignableTo(reflectTypeError) {
 								err = v.Export().(error)
 							}
 						}
