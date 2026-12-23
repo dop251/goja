@@ -586,6 +586,7 @@ func TestHasAndGetIdx(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm.Set("proto", proto)
+	receiver := vm.NewObject()
 	vm.Set("goArray", &[3]int{1, 2, 3})
 	vm.Set("goSlice", []interface{}{1, nil, 3})
 	vm.Set("goSliceReflect", []string{"a", "", "c"})
@@ -613,10 +614,10 @@ func TestHasAndGetIdx(t *testing.T) {
 		`new Proxy([1, , 3], {get: function() { return 1; }})`,
 		`goArray`, `goSlice`, `goSliceReflect`, `goMap`, `goMapReflect`, `dynObject`, `dynArray`,
 	} {
-		for _, setProto := range []bool{false, true} {
+		for _, protoExpr := range []string{"", "proto", "new Proxy(proto, {})", "Object.create(new Proxy(proto, {}))"} {
 			script := "(" + expr + ")"
-			if setProto {
-				script = "Object.setPrototypeOf(" + script + ", proto)"
+			if protoExpr != "" {
+				script = "Object.setPrototypeOf(" + script + ", " + protoExpr + ")"
 			}
 			v, err := vm.RunString(script)
 			if err != nil {
@@ -624,14 +625,16 @@ func TestHasAndGetIdx(t *testing.T) {
 			}
 			o := v.(*Object)
 			for _, idx := range []valueInt{-1, 0, 1, 2, 3, 5, 6} {
-				var expected Value
-				expectedExists := o.self.hasPropertyIdx(idx)
-				if expectedExists {
-					expected = nilSafe(o.self.getIdx(idx, nil))
-				}
-				val, exists := o.self.hasAndGetIdx(idx, nil)
-				if exists != expectedExists || (val == nil) != (expected == nil) || val != nil && !val.SameAs(expected) {
-					t.Errorf("%s, %d: got (%v, %t), expected (%v, %t)", script, idx, val, exists, expected, expectedExists)
+				for _, rcv := range []Value{nil, receiver} {
+					var expected Value
+					expectedExists := o.self.hasPropertyIdx(idx)
+					if expectedExists {
+						expected = nilSafe(o.self.getIdx(idx, rcv))
+					}
+					val, exists := o.self.hasAndGetIdx(idx, rcv)
+					if exists != expectedExists || (val == nil) != (expected == nil) || val != nil && !val.SameAs(expected) {
+						t.Errorf("%s, %d, receiver %v: got (%v, %t), expected (%v, %t)", script, idx, rcv, val, exists, expected, expectedExists)
+					}
 				}
 			}
 		}
