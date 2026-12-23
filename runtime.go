@@ -2253,6 +2253,14 @@ func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCt
 	for i := 0; ; i++ {
 		if et.AssignableTo(typ) {
 			ev := reflect.ValueOf(exportValue(v, ctx))
+			if !ev.IsValid() {
+				// an invalid Date is exported as nil
+				if kind == reflect.Interface {
+					dst.SetZero()
+					return nil
+				}
+				return fmt.Errorf("could not convert %v to %v", v, typ)
+			}
 			for ; i > 0; i-- {
 				ev = ev.Elem()
 			}
@@ -2262,6 +2270,9 @@ func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCt
 		expKind := et.Kind()
 		if expKind == kind && et.ConvertibleTo(typ) || expKind == reflect.String && typ == typeBytes {
 			ev := reflect.ValueOf(exportValue(v, ctx))
+			if !ev.IsValid() {
+				return fmt.Errorf("could not convert %v to %v", v, typ)
+			}
 			for ; i > 0; i-- {
 				ev = ev.Elem()
 			}
