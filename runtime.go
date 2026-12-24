@@ -2236,6 +2236,16 @@ func (r *Runtime) wrapReflectFunc(value reflect.Value) func(FunctionCall) Value 
 	}
 }
 
+func isNilable(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map,
+		reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
+		return true
+	default:
+		return false
+	}
+}
+
 func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCtx) error {
 	typ := dst.Type()
 
@@ -2268,6 +2278,14 @@ func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCt
 	for i := 0; ; i++ {
 		if et.AssignableTo(typ) {
 			ev := reflect.ValueOf(exportValue(v, ctx))
+			if !ev.IsValid() {
+				// exportValue() returns nil for an invalid Date despite its non-nil export type.
+				if isNilable(kind) {
+					dst.SetZero()
+					return nil
+				}
+				return fmt.Errorf("could not convert %v to %v", v, typ)
+			}
 			for ; i > 0; i-- {
 				ev = ev.Elem()
 			}
@@ -2277,6 +2295,13 @@ func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCt
 		expKind := et.Kind()
 		if expKind == kind && et.ConvertibleTo(typ) || expKind == reflect.String && typ == typeBytes {
 			ev := reflect.ValueOf(exportValue(v, ctx))
+			if !ev.IsValid() {
+				if isNilable(kind) {
+					dst.SetZero()
+					return nil
+				}
+				return fmt.Errorf("could not convert %v to %v", v, typ)
+			}
 			for ; i > 0; i-- {
 				ev = ev.Elem()
 			}
