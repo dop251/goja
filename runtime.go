@@ -1071,10 +1071,7 @@ func toInt8(v Value) int8 {
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int8(int64(f))
-		}
+		return int8(floatToUint32(float64(f)))
 	}
 	return 0
 }
@@ -1086,10 +1083,7 @@ func toUint8(v Value) uint8 {
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return uint8(int64(f))
-		}
+		return uint8(floatToUint32(float64(f)))
 	}
 	return 0
 }
@@ -1140,10 +1134,7 @@ func toInt16(v Value) int16 {
 	}
 
 	if f, ok := v.(valueFloat); ok {
-		f := float64(f)
-		if !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int16(int64(f))
-		}
+		return int16(floatToUint32(float64(f)))
 	}
 	return 0
 }
