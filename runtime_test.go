@@ -1049,6 +1049,33 @@ func TestRuntime_ExportToFuncFail(t *testing.T) {
 	}
 }
 
+func TestRuntime_ExportToFuncThrowNullishValue(t *testing.T) {
+	vm := New()
+	for _, value := range []string{"null", "undefined"} {
+		v, err := vm.RunString(`(function() {
+			const e = new Error("testing");
+			e.value = ` + value + `;
+			throw e;
+		})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fn func() (string, error)
+		err = vm.ExportTo(v, &fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fn()
+		var ex *Exception
+		if !errors.As(err, &ex) {
+			t.Fatalf("%s: unexpected error: %v", value, err)
+		}
+		if msg := ex.Value().ToObject(vm).Get("message"); msg.String() != "testing" {
+			t.Fatalf("%s: unexpected message: %v", value, msg)
+		}
+	}
+}
+
 func TestRuntime_ExportToCallable(t *testing.T) {
 	const SCRIPT = `
 	function f(param) {
