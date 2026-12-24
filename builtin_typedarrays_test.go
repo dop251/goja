@@ -289,15 +289,13 @@ func TestTypedArraySortComparatorReturnValueFloats(t *testing.T) {
 
 func TestTypedArraySortComparatorReturnValueNegZero(t *testing.T) {
 	const SCRIPT = `
-	var a = new Uint8Array([2, 1]);
-	a.sort( function(a, b) { return a > b ? 0 : -0; } );
-	for (var i = 1; i < a.length; i++) {
-		if (a[i] < a[i-1]) {
-			throw new Error("Array is not sorted: " + a);
-		}
-	}
+	// sorts by the tens in descending order; the result is -0 for equal ones, which must keep their order
+	const a = new Uint8Array([12, 25, 11, 21]);
+	const compare = (a, b) => -(Math.trunc(a / 10) - Math.trunc(b / 10));
+	assert.sameValue(a.toSorted(compare).join(), "25,21,12,11", "toSorted");
+	assert.sameValue(a.sort(compare).join(), "25,21,12,11", "sort");
 	`
-	testScript(SCRIPT, _undefined, t)
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestInt32ArrayNegativeIndex(t *testing.T) {

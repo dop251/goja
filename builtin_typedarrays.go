@@ -5,7 +5,6 @@ import (
 	stdhex "encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"sort"
 	"sync"
 	"unsafe"
@@ -48,17 +47,7 @@ func (ctx *typedArraySortCtx) Less(i, j int) bool {
 		if i, ok := res.(valueInt); ok {
 			return i < 0
 		}
-		f := res.ToFloat()
-		if f < 0 {
-			return true
-		}
-		if f > 0 {
-			return false
-		}
-		if math.Signbit(f) {
-			return true
-		}
-		return false
+		return res.ToFloat() < 0
 	}
 
 	return ctx.ta.typedArray.less(offset+i, offset+j)

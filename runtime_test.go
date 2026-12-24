@@ -1438,15 +1438,13 @@ func TestSortComparatorReturnValueFloats(t *testing.T) {
 
 func TestSortComparatorReturnValueNegZero(t *testing.T) {
 	const SCRIPT = `
-	var a = [2, 1];
-	a.sort( function(a, b) { return a > b ? 0 : -0; } );
-	for (var i = 1; i < a.length; i++) {
-		if (a[i] < a[i-1]) {
-			throw new Error("Array is not sorted: " + a);
-		}
-	}
+	// -(a.key - b.key) is -0 for equal keys, which must keep their order
+	const a = [{key: 1, id: "a"}, {key: 2, id: "b"}, {key: 1, id: "c"}, {key: 2, id: "d"}];
+	const compare = (a, b) => -(a.key - b.key);
+	assert.sameValue(a.toSorted(compare).map(x => x.id).join(), "b,d,a,c", "toSorted");
+	assert.sameValue(a.sort(compare).map(x => x.id).join(), "b,d,a,c", "sort");
 	`
-	testScript(SCRIPT, _undefined, t)
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestObjectToLocaleStringNoToString(t *testing.T) {
