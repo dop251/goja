@@ -4168,6 +4168,21 @@ func TestToInt32LargeFloat(t *testing.T) {
 	}
 }
 
+func TestToNarrowIntLargeFloat(t *testing.T) {
+	const SCRIPT = `
+	const values = [2**63, 2**63 + 2**11, -(2**63) - 2**11, 1e20, 1e300, -1e300, 2**53 + 2, -1.9, 255.9, Infinity, NaN];
+	for (const [ctor, expected] of [
+		[Int8Array, [0, 0, 0, 0, 0, 0, 2, -1, -1, 0, 0]],
+		[Uint8Array, [0, 0, 0, 0, 0, 0, 2, 255, 255, 0, 0]],
+		[Int16Array, [0, 2048, -2048, 0, 0, 0, 2, -1, 255, 0, 0]],
+		[Uint16Array, [0, 2048, 63488, 0, 0, 0, 2, 65535, 255, 0, 0]],
+	]) {
+		assert(compareArray(new ctor(values), expected), ctor.name + ": " + new ctor(values));
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestPromiseReactionNilThis(t *testing.T) {
 	const SCRIPT = `
 	void Promise.resolve().finally(Array.prototype.findLast);
