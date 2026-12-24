@@ -109,6 +109,17 @@ func TestJSONStringifyIndentAfterEmpty(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestJSONStringifyNonASCIIRawText(t *testing.T) {
+	vm := New()
+	vm.testScriptWithTestLib(`
+	assert.sameValue(JSON.stringify([1], null, "→"), "[\n→1\n]");
+	assert.sameValue(JSON.stringify([1], null, "\u00a0\u00a0").length, 7);
+	assert.sameValue(JSON.stringify({a: [1]}, null, "──────"), '{\n──────"a": [\n────────────1\n──────]\n}');
+	assert.sameValue(JSON.stringify([1], null, "─".repeat(11)), "[\n" + "─".repeat(10) + "1\n]");
+	assert.sameValue(JSON.stringify([JSON.rawJSON('"é"')]), '["é"]');
+	`, _undefined, t)
+}
+
 func TestQuoteMalformedSurrogatePair(t *testing.T) {
 	testScript(`JSON.stringify("\uD800")`, asciiString(`"\ud800"`), t)
 }

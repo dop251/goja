@@ -258,12 +258,10 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 			}
 		} else {
 			if s, ok := spaceValue.(String); ok {
-				str := s.String()
-				if len(str) > 10 {
-					ctx.gap = str[:10]
-				} else {
-					ctx.gap = str
+				if s.Length() > 10 {
+					s = s.Substring(0, 10)
 				}
+				ctx.gap = ctx.rawString(s)
 			}
 		}
 	}
@@ -284,6 +282,14 @@ func (ctx *_builtinJSON_stringifyContext) do(v Value) bool {
 	holder := ctx.r.NewObject()
 	createDataPropertyOrThrow(holder, stringEmpty, v)
 	return ctx.str(stringEmpty, holder)
+}
+
+// rawString returns s as a Go string which is going to be written into the buffer as is.
+func (ctx *_builtinJSON_stringifyContext) rawString(s String) string {
+	if _, u := devirtualizeString(s); u != nil {
+		ctx.allAscii = false
+	}
+	return s.String()
 }
 
 func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
@@ -373,7 +379,7 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 		ctx.r.typeErrorResult(true, "Do not know how to serialize a BigInt")
 	case *Object:
 		if value1.self.className() == classRawJSON {
-			ctx.buf.WriteString(value1.self.getStr("rawJSON", nil).String())
+			ctx.buf.WriteString(ctx.rawString(value1.self.getStr("rawJSON", nil).toString()))
 			return true
 		}
 		for _, object := range ctx.stack {
