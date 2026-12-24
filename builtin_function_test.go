@@ -52,3 +52,37 @@ func TestAsyncFunctionPrototypeConstructor(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestFunctionCtorSeparateParsing(t *testing.T) {
+	const SCRIPT = `
+	const AsyncFunction = (async function() {}).constructor;
+	const GeneratorFunction = (function*() {}).constructor;
+
+	for (const F of [Function, AsyncFunction, GeneratorFunction]) {
+		for (const args of [
+			["/*", "*/){"],
+			["a, b", "/*", "*/){"],
+			["a = ` + "`" + `", "` + "`" + `){"],
+			["a){ return function(b", "}"],
+			["a){}, function(b", ""],
+			["}, function() {"],
+			["}); globalThis.executed = true; (function() {"],
+			["}) //"],
+		]) {
+			assert.throws(SyntaxError, function() {
+				F(...args);
+			}, F.name + ": " + JSON.stringify(args));
+		}
+	}
+	assert.sameValue(typeof executed, "undefined");
+
+	assert.sameValue(Function("a = 1 //", "return a")(), 1);
+	assert.sameValue(Function("a /* first */, b", "/* c */ d", "return a + b + d //")(1, 2, 3), 6);
+	assert.sameValue(Function("a = ')'", "return a + '})'")(), ")})");
+	assert.sameValue(Function("ä = '\u{1F600}'", "return ä + '\uD800é'")(), "\u{1F600}\uD800é");
+	assert.sameValue(Function("-->")(), undefined);
+	assert.sameValue(Function()(), undefined);
+	assert.sameValue(GeneratorFunction("a", "yield a")(1).next().value, 1);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
