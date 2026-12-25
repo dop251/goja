@@ -2799,6 +2799,47 @@ func TestSwitchLexical(t *testing.T) {
 	testScript(SCRIPT, _undefined, t)
 }
 
+func TestSwitchLexicalWithEval(t *testing.T) {
+	const SCRIPT = `
+	function f(x) {
+		switch (x) {
+		case 1:
+			let a = eval("x + 1");
+			return a;
+		case 2:
+			const b = 3;
+			break;
+		case eval("a = 5, 3"):
+			return "unreachable";
+		default:
+			a = 4;
+			return eval("a");
+		}
+		return "end";
+	}
+	assert.sameValue(f(1), 2);
+	assert.sameValue(f(2), "end");
+	assert.throws(ReferenceError, () => f(4));
+
+	const res = [];
+	for (let i = 0; i < 3; i++) {
+		switch (i) {
+		case 1:
+			res.push("one");
+			continue;
+		default:
+			let c = eval("i * 2");
+			res.push(() => c);
+		}
+		res.push(i);
+	}
+	assert.sameValue(res.length, 5);
+	assert.sameValue(res[0](), 0);
+	assert.sameValue(res[3](), 4);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestSwitchBreakOuter(t *testing.T) {
 	const SCRIPT = `
 	LOOP:
