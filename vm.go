@@ -5240,18 +5240,31 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 type createArgsUnmapped uint32
 
 func (formalArgs createArgsUnmapped) exec(vm *vm) {
-	args := vm.r.newBaseObject(vm.r.global.ObjectPrototype, "Arguments")
-	i := 0
 	c := int(formalArgs)
 	if vm.args < c {
 		c = vm.args
 	}
-	for _, v := range vm.stash.values[:c] {
+	vm.createArgsUnmapped(vm.stash.values[:c], vm.stash.extraArgs)
+}
+
+type _createArgsUnmappedStack struct{}
+
+// Used with enterFunc1, which does not copy all the arguments into the stash, but keeps them on the stack.
+var createArgsUnmappedStack _createArgsUnmappedStack
+
+func (_createArgsUnmappedStack) exec(vm *vm) {
+	vm.createArgsUnmapped(vm.stack[vm.sb+1:vm.sb+1+vm.args], nil)
+}
+
+func (vm *vm) createArgsUnmapped(values, extraValues []Value) {
+	args := vm.r.newBaseObject(vm.r.global.ObjectPrototype, "Arguments")
+	i := 0
+	for _, v := range values {
 		args._put(unistring.String(strconv.Itoa(i)), v)
 		i++
 	}
 
-	for _, v := range vm.stash.extraArgs {
+	for _, v := range extraValues {
 		args._put(unistring.String(strconv.Itoa(i)), v)
 		i++
 	}
