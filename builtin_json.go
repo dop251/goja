@@ -1,39 +1,30 @@
 package goja
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/dop251/goja/ftoa"
 	"github.com/dop251/goja/unistring"
 )
 
 const hex = "0123456789abcdef"
 
+// ASCII bytes that can appear in a JSON string without escaping.
+var jsonPlainASCII = func() [256]bool {
+	var plain [256]bool
+	for c := 0x20; c < utf8.RuneSelf; c++ {
+		plain[c] = c != '"' && c != '\\'
+	}
+	return plain
+}()
+
 func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
-	d := json.NewDecoder(strings.NewReader(call.Argument(0).toString().String()))
-	// Read numbers as text: decoding them as float64 fails for values that
-	// overflow it (e.g. 1e400), which JSON.parse must turn into Infinity.
-	d.UseNumber()
-
-	value, err := r.builtinJSON_decodeValue(d)
-	if errors.Is(err, io.EOF) {
-		panic(r.newErrorf(r.getSyntaxError(), "Unexpected end of JSON input (%v)", err.Error()))
-	}
-	if err != nil {
-		panic(r.newError(r.getSyntaxError(), err.Error()))
-	}
-
-	if tok, err := d.Token(); err != io.EOF {
-		panic(r.newErrorf(r.getSyntaxError(), "Unexpected token at the end: %v", tok))
-	}
+	value := r.parseJSON(call.Argument(0).toString())
 
 	var reviver func(FunctionCall) Value
 
@@ -48,101 +39,6 @@ func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
 	}
 
 	return value
-}
-
-func (r *Runtime) builtinJSON_decodeToken(d *json.Decoder, tok json.Token) (Value, error) {
-	switch tok := tok.(type) {
-	case json.Delim:
-		switch tok {
-		case '{':
-			return r.builtinJSON_decodeObject(d)
-		case '[':
-			return r.builtinJSON_decodeArray(d)
-		}
-	case nil:
-		return _null, nil
-	case string:
-		return newStringValue(tok), nil
-	case json.Number:
-		f, err := strconv.ParseFloat(string(tok), 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return nil, err
-		}
-		// On overflow ParseFloat returns ±Inf along with ErrRange.
-		return floatToValue(f), nil
-	case bool:
-		if tok {
-			return valueTrue, nil
-		}
-		return valueFalse, nil
-	}
-	return nil, fmt.Errorf("Unexpected token (%T): %v", tok, tok)
-}
-
-func (r *Runtime) builtinJSON_decodeValue(d *json.Decoder) (Value, error) {
-	tok, err := d.Token()
-	if err != nil {
-		return nil, err
-	}
-	return r.builtinJSON_decodeToken(d, tok)
-}
-
-func (r *Runtime) builtinJSON_decodeObject(d *json.Decoder) (*Object, error) {
-	object := r.NewObject()
-	for {
-		key, end, err := r.builtinJSON_decodeObjectKey(d)
-		if err != nil {
-			return nil, err
-		}
-		if end {
-			break
-		}
-		value, err := r.builtinJSON_decodeValue(d)
-		if err != nil {
-			return nil, err
-		}
-
-		object.self._putProp(unistring.NewFromString(key), value, true, true, true)
-	}
-	return object, nil
-}
-
-func (r *Runtime) builtinJSON_decodeObjectKey(d *json.Decoder) (string, bool, error) {
-	tok, err := d.Token()
-	if err != nil {
-		return "", false, err
-	}
-	switch tok := tok.(type) {
-	case json.Delim:
-		if tok == '}' {
-			return "", true, nil
-		}
-	case string:
-		return tok, false, nil
-	}
-
-	return "", false, fmt.Errorf("Unexpected token (%T): %v", tok, tok)
-}
-
-func (r *Runtime) builtinJSON_decodeArray(d *json.Decoder) (*Object, error) {
-	var arrayValue []Value
-	for {
-		tok, err := d.Token()
-		if err != nil {
-			return nil, err
-		}
-		if delim, ok := tok.(json.Delim); ok {
-			if delim == ']' {
-				break
-			}
-		}
-		value, err := r.builtinJSON_decodeToken(d, tok)
-		if err != nil {
-			return nil, err
-		}
-		arrayValue = append(arrayValue, value)
-	}
-	return r.newArrayValues(arrayValue), nil
 }
 
 func (r *Runtime) builtinJSON_reviveWalk(reviver func(FunctionCall) Value, holder *Object, name Value) Value {
@@ -183,7 +79,7 @@ type _builtinJSON_stringifyContext struct {
 	propertyList     []Value
 	replacerFunction func(FunctionCall) Value
 	gap, indent      string
-	buf              bytes.Buffer
+	buf              jsonStringifyBuffer
 	allAscii         bool
 }
 
@@ -197,30 +93,27 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 	if replacer != nil {
 		if isArray(replacer) {
 			length := toLength(replacer.self.getStr("length", nil))
-			seen := map[string]bool{}
+			seen := map[unistring.String]bool{}
 			propertyList := make([]Value, length)
 			length = 0
 			for index := range propertyList {
-				var name string
 				value := replacer.self.getIdx(valueInt(int64(index)), nil)
 				switch v := value.(type) {
 				case valueFloat, valueInt, String:
-					name = value.String()
 				case *Object:
-					switch v.self.className() {
-					case classNumber, classString:
-						name = value.String()
-					default:
+					if class := v.self.className(); class != classNumber && class != classString {
 						continue
 					}
 				default:
 					continue
 				}
-				if seen[name] {
+				name := value.toString()
+				key := name.string()
+				if seen[key] {
 					continue
 				}
-				seen[name] = true
-				propertyList[length] = newStringValue(name)
+				seen[key] = true
+				propertyList[length] = name
 				length += 1
 			}
 			ctx.propertyList = propertyList[0:length]
@@ -281,21 +174,77 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 }
 
 func (ctx *_builtinJSON_stringifyContext) do(v Value) bool {
+	if ctx.replacerFunction == nil {
+		return ctx.strValue(jsonStringifyRawKey(stringEmpty.string()), v, nil)
+	}
 	holder := ctx.r.NewObject()
 	createDataPropertyOrThrow(holder, stringEmpty, v)
-	return ctx.str(stringEmpty, holder)
+	return ctx.str(jsonStringifyRawKey(stringEmpty.string()), holder)
 }
 
-func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
-	value := nilSafe(holder.get(key, nil))
+type jsonStringifyKey struct {
+	raw   unistring.String
+	value Value
+	index int64
+	kind  uint8
+}
 
+const (
+	jsonStringifyKeyRaw uint8 = iota
+	jsonStringifyKeyValue
+	jsonStringifyKeyIndex
+)
+
+func jsonStringifyRawKey(key unistring.String) jsonStringifyKey {
+	return jsonStringifyKey{raw: key, kind: jsonStringifyKeyRaw}
+}
+
+func jsonStringifyValueKey(key Value) jsonStringifyKey {
+	return jsonStringifyKey{value: key, kind: jsonStringifyKeyValue}
+}
+
+func jsonStringifyIndexKey(index int64) jsonStringifyKey {
+	return jsonStringifyKey{index: index, kind: jsonStringifyKeyIndex}
+}
+
+func (key jsonStringifyKey) toString() String {
+	switch key.kind {
+	case jsonStringifyKeyValue:
+		return key.value.toString()
+	case jsonStringifyKeyIndex:
+		return asciiString(strconv.FormatInt(key.index, 10))
+	default:
+		return stringValueFromRaw(key.raw)
+	}
+}
+
+func (key jsonStringifyKey) get(holder *Object) Value {
+	switch key.kind {
+	case jsonStringifyKeyValue:
+		return holder.get(key.value, nil)
+	case jsonStringifyKeyIndex:
+		return holder.self.getIdx(valueInt(key.index), nil)
+	default:
+		return holder.self.getStr(key.raw, nil)
+	}
+}
+
+func (ctx *_builtinJSON_stringifyContext) str(key jsonStringifyKey, holder *Object) bool {
+	return ctx.strValue(key, nilSafe(key.get(holder)), holder)
+}
+
+func (ctx *_builtinJSON_stringifyContext) strValue(key jsonStringifyKey, value Value, holder *Object) bool {
+	// Reserve headroom for a value to cross the flush point without buffer growth.
+	if ctx.buf.Buffer.Len() >= jsonStringifyChunkSize-jsonStringifyChunkSize/8 {
+		ctx.buf.flush()
+	}
 	switch value.(type) {
 	case *Object, *valueBigInt:
 		if toJSON, ok := ctx.r.getVStr(value, "toJSON").(*Object); ok {
 			if c, ok := toJSON.self.assertCallable(); ok {
 				value = nilSafe(c(FunctionCall{
 					This:      value,
-					Arguments: []Value{key},
+					Arguments: []Value{key.toString()},
 				}))
 			}
 		}
@@ -304,7 +253,7 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 	if ctx.replacerFunction != nil {
 		value = nilSafe(ctx.replacerFunction(FunctionCall{
 			This:      holder,
-			Arguments: []Value{key, value},
+			Arguments: []Value{key.toString(), value},
 		}))
 	}
 
@@ -360,10 +309,12 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 	case String:
 		ctx.quote(value1)
 	case valueInt:
-		ctx.buf.WriteString(value.String())
+		var scratch [24]byte
+		ctx.buf.Write(strconv.AppendInt(scratch[:0], int64(value1), 10))
 	case valueFloat:
 		if !math.IsNaN(float64(value1)) && !math.IsInf(float64(value1), 0) {
-			ctx.buf.WriteString(value.String())
+			var scratch [32]byte
+			ctx.buf.Write(ftoa.FToStr(float64(value1), ftoa.ModeStandard, 0, scratch[:0]))
 		} else {
 			ctx.buf.WriteString("null")
 		}
@@ -381,17 +332,16 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 				ctx.r.typeErrorResult(true, "Converting circular structure to JSON")
 			}
 		}
-		ctx.stack = append(ctx.stack, value1)
-		defer func() { ctx.stack = ctx.stack[:len(ctx.stack)-1] }()
-		if _, ok := value1.self.assertCallable(); !ok {
-			if isArray(value1) {
-				ctx.ja(value1)
-			} else {
-				ctx.jo(value1)
-			}
-		} else {
+		if _, ok := value1.self.assertCallable(); ok {
 			return false
 		}
+		ctx.stack = append(ctx.stack, value1)
+		if isArray(value1) {
+			ctx.ja(value1)
+		} else {
+			ctx.jo(value1)
+		}
+		ctx.stack = ctx.stack[:len(ctx.stack)-1]
 	default:
 		return false
 	}
@@ -406,8 +356,10 @@ func (ctx *_builtinJSON_stringifyContext) ja(array *Object) {
 	}
 	length := toLength(array.self.getStr("length", nil))
 	if length == 0 {
-		ctx.indent = stepback
 		ctx.buf.WriteString("[]")
+		if ctx.gap != "" {
+			ctx.indent = stepback
+		}
 		return
 	}
 
@@ -422,7 +374,7 @@ func (ctx *_builtinJSON_stringifyContext) ja(array *Object) {
 	}
 
 	for i := int64(0); i < length; i++ {
-		if !ctx.str(asciiString(strconv.FormatInt(i, 10)), array) {
+		if !ctx.str(jsonStringifyIndexKey(i), array) {
 			ctx.buf.WriteString("null")
 		}
 		if i < length-1 {
@@ -455,26 +407,19 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 		separator = ","
 	}
 
-	var props []Value
-	if ctx.propertyList == nil {
-		props = object.self.stringKeys(false, nil)
-	} else {
-		props = ctx.propertyList
-	}
-
 	empty := true
-	for _, name := range props {
+	writeProperty := func(name unistring.String, key jsonStringifyKey, value Value) {
 		off := ctx.buf.Len()
 		if !empty {
 			ctx.buf.WriteString(separator)
 		}
-		ctx.quote(name.toString())
+		ctx.quoteRaw(name)
 		if ctx.gap != "" {
 			ctx.buf.WriteString(": ")
 		} else {
 			ctx.buf.WriteByte(':')
 		}
-		if ctx.str(name, object) {
+		if ctx.strValue(key, value, object) {
 			if empty {
 				empty = false
 			}
@@ -483,9 +428,55 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 		}
 	}
 
+	if ctx.propertyList == nil {
+		// Snapshot enumerable names before getters, toJSON or a replacer can
+		// change the object. Read each value only when its turn arrives.
+		switch o := object.self.(type) {
+		case *tinyObject:
+			var names [tinyObjectMaxProps]unistring.String
+			class := o.class
+			n := copy(names[:], (*class.keys)[:class.keysLen])
+			for i, name := range names[:n] {
+				var value Value
+				if object.self == o && o.class == class {
+					value = o.values[i]
+				} else {
+					value = object.self.getStr(name, nil)
+				}
+				writeProperty(name, jsonStringifyRawKey(name), nilSafe(value))
+			}
+		case *baseObject:
+			o.ensurePropOrder()
+			var local [16]unistring.String
+			names := local[:0]
+			if len(o.propNames) > cap(names) {
+				names = make([]unistring.String, 0, len(o.propNames))
+			}
+			for _, name := range o.propNames {
+				if prop, ok := o.values[name].(*valueProperty); ok && !prop.enumerable {
+					continue
+				}
+				names = append(names, name)
+			}
+			for _, name := range names {
+				writeProperty(name, jsonStringifyRawKey(name), nilSafe(object.self.getStr(name, nil)))
+			}
+		default:
+			for _, name := range object.self.stringKeys(false, nil) {
+				writeProperty(name.string(), jsonStringifyValueKey(name), nilSafe(object.get(name, nil)))
+			}
+		}
+	} else {
+		for _, name := range ctx.propertyList {
+			writeProperty(name.string(), jsonStringifyValueKey(name), nilSafe(object.get(name, nil)))
+		}
+	}
+
 	if empty {
 		ctx.buf.Truncate(mark)
-		ctx.indent = stepback
+		if ctx.gap != "" {
+			ctx.indent = stepback
+		}
 	} else {
 		if ctx.gap != "" {
 			ctx.buf.WriteByte('\n')
@@ -496,18 +487,35 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 	ctx.buf.WriteByte('}')
 }
 
+func (ctx *_builtinJSON_stringifyContext) quoteRaw(raw unistring.String) {
+	if utf16Value := raw.AsUtf16(); utf16Value != nil {
+		ctx.quoteUnicode(unicodeString(utf16Value))
+	} else {
+		ctx.quoteAscii(string(raw))
+	}
+}
+
 func (ctx *_builtinJSON_stringifyContext) quote(str String) {
+	if s, us := devirtualizeString(str); us == nil {
+		ctx.quoteAscii(string(s))
+	} else {
+		ctx.quoteUnicode(us)
+	}
+}
+
+func (ctx *_builtinJSON_stringifyContext) quoteAscii(s string) {
 	ctx.buf.WriteByte('"')
-	reader := &lenientUtf16Decoder{utf16Reader: str.utf16Reader()}
-	for {
-		r, _, err := reader.ReadRune()
-		if err != nil {
-			break
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if jsonPlainASCII[c] {
+			continue
 		}
-		switch r {
+		ctx.buf.WriteString(s[start:i])
+		switch c {
 		case '"', '\\':
 			ctx.buf.WriteByte('\\')
-			ctx.buf.WriteByte(byte(r))
+			ctx.buf.WriteByte(c)
 		case 0x08:
 			ctx.buf.WriteString(`\b`)
 		case 0x09:
@@ -519,23 +527,56 @@ func (ctx *_builtinJSON_stringifyContext) quote(str String) {
 		case 0x0D:
 			ctx.buf.WriteString(`\r`)
 		default:
-			if r < 0x20 {
+			ctx.buf.WriteString(`\u00`)
+			ctx.buf.WriteByte(hex[c>>4])
+			ctx.buf.WriteByte(hex[c&0xF])
+		}
+		start = i + 1
+	}
+	ctx.buf.WriteString(s[start:])
+	ctx.buf.WriteByte('"')
+}
+
+func (ctx *_builtinJSON_stringifyContext) quoteUnicode(s unicodeString) {
+	ctx.buf.WriteByte('"')
+	units := []uint16(s[1:]) // skip the BOM header
+	for i := 0; i < len(units); i++ {
+		c := units[i]
+		switch c {
+		case '"', '\\':
+			ctx.buf.WriteByte('\\')
+			ctx.buf.WriteByte(byte(c))
+		case 0x08:
+			ctx.buf.WriteString(`\b`)
+		case 0x09:
+			ctx.buf.WriteString(`\t`)
+		case 0x0A:
+			ctx.buf.WriteString(`\n`)
+		case 0x0C:
+			ctx.buf.WriteString(`\f`)
+		case 0x0D:
+			ctx.buf.WriteString(`\r`)
+		default:
+			switch {
+			case c < 0x20:
 				ctx.buf.WriteString(`\u00`)
-				ctx.buf.WriteByte(hex[r>>4])
-				ctx.buf.WriteByte(hex[r&0xF])
-			} else {
-				if utf16.IsSurrogate(r) {
-					ctx.buf.WriteString(`\u`)
-					ctx.buf.WriteByte(hex[r>>12])
-					ctx.buf.WriteByte(hex[(r>>8)&0xF])
-					ctx.buf.WriteByte(hex[(r>>4)&0xF])
-					ctx.buf.WriteByte(hex[r&0xF])
-				} else {
-					ctx.buf.WriteRune(r)
-					if ctx.allAscii && r >= utf8.RuneSelf {
-						ctx.allAscii = false
-					}
-				}
+				ctx.buf.WriteByte(hex[c>>4])
+				ctx.buf.WriteByte(hex[c&0xF])
+			case c < utf8.RuneSelf:
+				ctx.buf.WriteByte(byte(c))
+			case isUTF16FirstSurrogate(c) && i+1 < len(units) && isUTF16SecondSurrogate(units[i+1]):
+				ctx.buf.WriteRune(utf16.DecodeRune(rune(c), rune(units[i+1])))
+				i++
+				ctx.allAscii = false
+			case utf16.IsSurrogate(rune(c)):
+				ctx.buf.WriteString(`\u`)
+				ctx.buf.WriteByte(hex[c>>12])
+				ctx.buf.WriteByte(hex[(c>>8)&0xF])
+				ctx.buf.WriteByte(hex[(c>>4)&0xF])
+				ctx.buf.WriteByte(hex[c&0xF])
+			default:
+				ctx.buf.WriteRune(rune(c))
+				ctx.allAscii = false
 			}
 		}
 	}
