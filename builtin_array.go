@@ -1375,7 +1375,8 @@ func (r *Runtime) arrayproto_toSpliced(call FunctionCall) Value {
 		panic(r.NewTypeError("Invalid array length"))
 	}
 
-	if src := r.checkStdArrayObj(o); src != nil {
+	// Converting start or skipCount can change the array's length.
+	if src := r.checkStdArrayObj(o); src != nil && int64(src.length) == length {
 		var values []Value
 		if itemCount == actualSkipCount {
 			values = make([]Value, len(src.values))

@@ -474,6 +474,18 @@ func TestArrayToSpliced(t *testing.T) {
 	assert(compareArray(a, [1, 2, 3, 4, 5]));
 	assert(compareArray(a.toSpliced(1, 0, 'a'), [1, 'a', 2, 3, 4, 5]));
 	assert(compareArray(a, [1, 2, 3, 4, 5]));
+
+	const d = [1, 2, 3];
+	const start = { valueOf() { d.push(4); return 1; } };
+	assert(compareArray(d.toSpliced(start, 0), [1, 2, 3]));
+
+	const e = [1, 2, 3];
+	const deleteCount = { valueOf() { e.push(4); return 1; } };
+	assert(compareArray(e.toSpliced(1, deleteCount, 9), [1, 9, 3]));
+
+	const f = [1, 2, 3];
+	const update = { valueOf() { f[2] = 7; f.push(4); return 1; } };
+	assert(compareArray(f.toSpliced(update, 1, 9), [1, 9, 7]));
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
