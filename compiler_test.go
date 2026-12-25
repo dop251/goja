@@ -7028,3 +7028,81 @@ func TestConciseArrowBodyDoesNotInheritFunctionContext(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestJumpsInDeadCode(t *testing.T) {
+	const SCRIPT = `
+	function inTry(items) {
+		const res = [];
+		for (const x of items) {
+			try {
+				if (false) {
+					const line = "item " + x;
+					res.push(line, line.length, "skipped");
+					continue;
+				}
+				res.push(x);
+			} finally {
+				if (0) {
+					res.push("a", "b", "c", "d", "e", "f");
+					break;
+				}
+				res.push("f");
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(inTry([1, 2]), "1,f,2,f");
+
+	function labelled() {
+		const res = [];
+		outer: for (let i = 0; i < 2; i++) {
+			for (let j = 0; j < 2; j++) {
+				if (true) {
+					res.push(i + "" + j);
+				} else {
+					res.push("a", "b", "c", "d", "e", "f");
+					break outer;
+				}
+			}
+			while (false) {
+				res.push("a", "b", "c", "d", "e", "f");
+				continue outer;
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(labelled(), "00,01,10,11");
+
+	function block() {
+		let res = "";
+		b: {
+			let v = "a";
+			const get = () => v;
+			res += get();
+			if (null) {
+				res = [res, "a", "b", "c", "d", "e", "f"];
+				break b;
+			}
+			res += "b";
+		}
+		return res + "c";
+	}
+	assert.sameValue(block(), "abc");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestJumpsInDeadCodeGlobal(t *testing.T) {
+	const SCRIPT = `
+	var res = "";
+	for (var i of [1, 2]) {
+		try {
+			res += i;
+		} finally {
+			if (false) break;
+		}
+	}
+	res;
+	`
+	testScript(SCRIPT, asciiString("12"), t)
+}
