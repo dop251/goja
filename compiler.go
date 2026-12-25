@@ -1352,6 +1352,11 @@ func (c *compiler) checkIdentifierLName(name unistring.String, offset int) {
 	}
 }
 
+type blockJumps struct {
+	block         *block
+	breaks, conts []int
+}
+
 // Enter a 'dummy' compilation mode. Any code produced after this method is called will be discarded after
 // leaveFunc is called with no additional side effects. This is useful for compiling code inside a
 // constant falsy condition 'if' branch or a loop (i.e 'if (false) { ... } or while (false) { ... }).
@@ -1360,7 +1365,11 @@ func (c *compiler) checkIdentifierLName(name unistring.String, offset int) {
 // TODO: make sure variable lookups do not de-optimise parent scopes
 func (c *compiler) enterDummyMode() (leaveFunc func()) {
 	savedBlock, savedProgram := c.block, c.p
+	var savedJumps []blockJumps
 	if savedBlock != nil {
+		for b := savedBlock.outer; b != nil; b = b.outer {
+			savedJumps = append(savedJumps, blockJumps{block: b, breaks: b.breaks, conts: b.conts})
+		}
 		c.block = &block{
 			typ:      savedBlock.typ,
 			label:    savedBlock.label,
@@ -1374,6 +1383,10 @@ func (c *compiler) enterDummyMode() (leaveFunc func()) {
 	c.newScope()
 	return func() {
 		c.block, c.p = savedBlock, savedProgram
+		// Jumps out of the discarded code must not be patched into the enclosing program.
+		for _, j := range savedJumps {
+			j.block.breaks, j.block.conts = j.breaks, j.conts
+		}
 		c.popScope()
 	}
 }
