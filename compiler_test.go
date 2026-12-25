@@ -5079,6 +5079,30 @@ func TestArgumentsParameterWithEval(t *testing.T) {
 	testScript(SCRIPT, valueTrue, t)
 }
 
+func TestParameterCapturedByOwnDefault(t *testing.T) {
+	const SCRIPT = `
+	function walk(node, visit = (n) => n.children.map(c => walk(c, visit)).join("")) {
+		return node.name + visit(node);
+	}
+	const tree = {name: "a", children: [{name: "b", children: []}]};
+	assert.sameValue(walk(tree), "ab");
+	assert.sameValue(walk(tree, () => "!"), "a!");
+
+	function withEval(a, b = eval("a"), c = 3) {
+		return [a, b, c].join();
+	}
+	assert.sameValue(withEval(1), "1,1,3");
+	assert.sameValue(withEval(1, 2), "1,2,3");
+	assert.sameValue(withEval(1, null, 4), "1,,4");
+
+	const arrow = (a = () => a) => typeof a;
+	assert.sameValue(arrow(), "function");
+	assert.sameValue(arrow(undefined), "function");
+	assert.sameValue(arrow(1), "number");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestArrowBoxedThis(t *testing.T) {
 	const SCRIPT = `
 	var context;
