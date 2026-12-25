@@ -1580,7 +1580,12 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 			}
 			pos := preambleLen - 2
 			delta += 2
-			if s.strict || hasPatterns || hasInits {
+			if firstForwardRef != -1 {
+				// The arguments remain on the stack until the function body, so there is
+				// no room for the binding there.
+				b.inStash = true
+				code[pos] = createArgsUnmappedStack
+			} else if s.strict || hasPatterns || hasInits {
 				code[pos] = createArgsUnmapped(paramsCount)
 			} else {
 				code[pos] = createArgsMapped(paramsCount)
