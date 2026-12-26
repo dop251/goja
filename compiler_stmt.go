@@ -1103,32 +1103,15 @@ func (c *compiler) compileSwitchStatement(v *ast.SwitchStatement, needResult boo
 		scopeDeclared = c.compileLexicalDeclarations(s.Consequent, scopeDeclared)
 	}
 
-	var enter *enterBlock
-	var db *binding
+	var enter *enterSwitchBlock
 	if scopeDeclared {
 		c.block = &block{
 			typ:        blockScope,
 			outer:      c.block,
 			needResult: needResult,
 		}
-		enter = &enterBlock{}
+		enter = &enterSwitchBlock{}
 		c.emit(enter)
-		// create anonymous variable for the discriminant
-		bindings := c.scope.bindings
-		var bb []*binding
-		if cap(bindings) == len(bindings) {
-			bb = make([]*binding, len(bindings)+1)
-		} else {
-			bb = bindings[:len(bindings)+1]
-		}
-		copy(bb[1:], bindings)
-		db = &binding{
-			scope:    c.scope,
-			isConst:  true,
-			isStrict: true,
-		}
-		bb[0] = db
-		c.scope.bindings = bb
 	}
 
 	c.compileFunctions(funcs)
@@ -1141,50 +1124,34 @@ func (c *compiler) compileSwitchStatement(v *ast.SwitchStatement, needResult boo
 
 	for i, s := range v.Body {
 		if s.Test != nil {
-			if db != nil {
-				db.emitGet()
-			} else {
-				c.emit(dup)
-			}
 			c.compileExpression(s.Test).emitGetter(true)
-			c.emit(op_strict_eq)
-			if db != nil {
-				c.emit(jneP(2))
-			} else {
-				c.emit(jneP(3), pop)
-			}
 			jumps[i] = len(c.p.code)
 			c.emit(nil)
 		}
 	}
 
-	if db == nil {
-		c.emit(pop)
-	}
+	c.emit(pop)
 	jumpNoMatch := -1
-	if v.Default != -1 {
-		if v.Default != 0 {
-			jumps[v.Default] = len(c.p.code)
-			c.emit(nil)
-		}
-	} else {
+	if v.Default != 0 && len(v.Body) > 0 {
 		jumpNoMatch = len(c.p.code)
 		c.emit(nil)
 	}
 
 	for i, s := range v.Body {
-		if s.Test != nil || i != 0 {
-			c.p.code[jumps[i]] = jump(len(c.p.code) - jumps[i])
+		if s.Test != nil {
+			c.p.code[jumps[i]] = jswitchCase(len(c.p.code) - jumps[i])
+		} else if jumpNoMatch != -1 {
+			c.p.code[jumpNoMatch] = jump(len(c.p.code) - jumpNoMatch)
 		}
 		c.compileStatements(s.Consequent, needResult)
 	}
 
-	if jumpNoMatch != -1 {
+	if jumpNoMatch != -1 && c.p.code[jumpNoMatch] == nil {
 		c.p.code[jumpNoMatch] = jump(len(c.p.code) - jumpNoMatch)
 	}
+
 	if enter != nil {
-		c.leaveScopeBlock(enter)
-		enter.stackSize--
+		c.leaveScopeBlock(&enter.enterBlock)
 		c.popScope()
 	}
 	c.leaveBlock()

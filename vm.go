@@ -3951,6 +3951,29 @@ func (e *enterCatchBlock) exec(vm *vm) {
 	vm.pc++
 }
 
+// discriminant is at sp-1, if stack variables exist in the block, move the discriminant past the variables
+type enterSwitchBlock struct {
+	enterBlock
+}
+
+func (e *enterSwitchBlock) exec(vm *vm) {
+	if e.stashSize > 0 {
+		vm.newStash()
+		vm.stash.values = make([]Value, e.stashSize)
+		if len(e.names) > 0 {
+			vm.stash.names = e.names
+		}
+	}
+	ss := int(e.stackSize)
+	if ss > 0 {
+		vm.stack.expand(vm.sp + ss - 1)
+		vm.stack[vm.sp+ss-1] = vm.stack[vm.sp-1]
+		clear(vm.stack[vm.sp-1 : vm.sp+ss-1])
+		vm.sp += ss
+	}
+	vm.pc++
+}
+
 type leaveBlock struct {
 	stackSize uint32
 	popStash  bool
@@ -4712,6 +4735,18 @@ func (j jcoalescP) exec(vm *vm) {
 		vm.pc++
 	default:
 		vm.pc += int(j)
+	}
+}
+
+type jswitchCase int32
+
+func (j jswitchCase) exec(vm *vm) {
+	if vm.stack[vm.sp-2].StrictEquals(vm.stack[vm.sp-1]) {
+		vm.sp -= 2
+		vm.pc += int(j)
+	} else {
+		vm.sp--
+		vm.pc++
 	}
 }
 
