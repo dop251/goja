@@ -209,11 +209,11 @@ type funcParamErrorScope struct {
 // errors are always real and are reported immediately.
 func (self *_parser) startFuncParamErrors() *funcParamErrorScope {
 	scope := &funcParamErrorScope{
-		outer:            self.funcParamErrors,
+		outer:            self.scope.funcParamErrors,
 		prevInFuncParams: self.scope.inFuncParams,
 		prevAllowAwait:   self.scope.allowAwait,
 	}
-	self.funcParamErrors = scope
+	self.scope.funcParamErrors = scope
 	self.scope.inFuncParams = true
 	return scope
 }
@@ -222,7 +222,7 @@ func (self *_parser) endFuncParamErrors(scope *funcParamErrorScope, commit, asyn
 	if scope == nil {
 		return
 	}
-	self.funcParamErrors = scope.outer
+	self.scope.funcParamErrors = scope.outer
 	self.scope.inFuncParams = scope.prevInFuncParams
 	if commit {
 		// Errors from an actual arrow function's parameters are real regardless
@@ -244,19 +244,19 @@ func (self *_parser) endFuncParamErrors(scope *funcParamErrorScope, commit, asyn
 }
 
 func (self *_parser) recordAwaitInParams(idx file.Idx) {
-	if self.funcParamErrors != nil && self.scope.inFuncParams {
-		self.funcParamErrors.awaitPositions = append(self.funcParamErrors.awaitPositions, idx)
+	if self.scope.funcParamErrors != nil && self.scope.inFuncParams {
+		self.scope.funcParamErrors.awaitPositions = append(self.scope.funcParamErrors.awaitPositions, idx)
 	}
 }
 
 func (self *_parser) errorInFuncParams(idx file.Idx, msg string) {
-	if self.funcParamErrors != nil && !self.inGenuineFuncParams {
+	if self.scope.funcParamErrors != nil && !self.scope.inGenuineFuncParams {
 		e := &Error{
 			Message: msg,
 			File:    self.file,
 			Offset:  int(idx) - self.base,
 		}
-		self.funcParamErrors.errors.Add(e)
+		self.scope.funcParamErrors.errors.Add(e)
 		return
 	}
 	self.error(idx, msg)
