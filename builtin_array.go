@@ -352,7 +352,7 @@ func (r *Runtime) arrayproto_slice(call FunctionCall) Value {
 	}
 
 	a := arraySpeciesCreate(o, count)
-	if src := r.checkStdArrayObj(o); src != nil {
+	if src := r.checkStdArrayObjWithLength(o, length); src != nil {
 		if dst := r.checkStdArrayObjWithProto(a); dst != nil {
 			values := make([]Value, count)
 			copy(values, src.values[start:])
@@ -386,16 +386,9 @@ func (r *Runtime) arrayproto_sort(call FunctionCall) Value {
 		}
 	}
 
-	var s sortable
-	if r.checkStdArrayObj(o) != nil {
-		s = o.self
-	} else if _, ok := o.self.(reflectValueWrapper); ok {
-		s = o.self
-	}
-
-	if s != nil {
+	if _, ok := o.self.(reflectValueWrapper); ok {
 		ctx := arraySortCtx{
-			obj:     s,
+			obj:     o.self,
 			compare: compareFn,
 		}
 
@@ -403,10 +396,15 @@ func (r *Runtime) arrayproto_sort(call FunctionCall) Value {
 	} else {
 		length := toLength(o.self.getStr("length", nil))
 		a := make([]Value, 0, length)
-		for i := int64(0); i < length; i++ {
-			idx := valueInt(i)
-			if o.self.hasPropertyIdx(idx) {
-				a = append(a, nilSafe(o.self.getIdx(idx, nil)))
+		// The values are sorted separately, because the comparison function may modify the array.
+		if src := r.checkStdArrayObjWithLength(o, length); src != nil {
+			a = append(a, src.values...)
+		} else {
+			for i := int64(0); i < length; i++ {
+				idx := valueInt(i)
+				if o.self.hasPropertyIdx(idx) {
+					a = append(a, nilSafe(o.self.getIdx(idx, nil)))
+				}
 			}
 		}
 		ar := r.newArrayValues(a)
@@ -416,6 +414,10 @@ func (r *Runtime) arrayproto_sort(call FunctionCall) Value {
 		}
 
 		sort.Stable(&ctx)
+		if dst := r.checkStdArrayObjWithLength(o, int64(len(a))); dst != nil {
+			setArrayValues(dst, a)
+			return o
+		}
 		for i := 0; i < len(a); i++ {
 			o.self.setOwnIdx(valueInt(i), a[i], true)
 		}
@@ -444,7 +446,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 		panic(r.NewTypeError("Invalid array length"))
 	}
 	a := arraySpeciesCreate(o, actualDeleteCount)
-	if src := r.checkStdArrayObj(o); src != nil {
+	if src := r.checkStdArrayObjWithLength(o, length); src != nil && a != o {
 		if dst := r.checkStdArrayObjWithProto(a); dst != nil {
 			values := make([]Value, actualDeleteCount)
 			copy(values, src.values[actualStart:])
@@ -488,6 +490,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 				createDataPropertyOrThrow(a, valueInt(k), nilSafe(o.self.getIdx(from, nil)))
 			}
 		}
+		a.self.setOwnStr("length", intToValue(actualDeleteCount), true)
 
 		if itemCount < actualDeleteCount {
 			for k := actualStart; k < length-actualDeleteCount; k++ {
@@ -600,7 +603,7 @@ func (r *Runtime) arrayproto_indexOf(call FunctionCall) Value {
 
 	searchElement := call.Argument(0)
 
-	if arr := r.checkStdArrayObj(o); arr != nil {
+	if arr := r.checkStdArrayObjWithLength(o, length); arr != nil {
 		for i, val := range arr.values[n:] {
 			if searchElement.StrictEquals(val) {
 				return intToValue(n + int64(i))
@@ -644,7 +647,7 @@ func (r *Runtime) arrayproto_includes(call FunctionCall) Value {
 
 	zero := searchElement == _positiveZero
 
-	if arr := r.checkStdArrayObj(o); arr != nil {
+	if arr := r.checkStdArrayObjWithLength(o, length); arr != nil {
 		if zero {
 			for _, val := range arr.values[n:] {
 				if searchElement.StrictEquals(val) {
@@ -694,7 +697,7 @@ func (r *Runtime) arrayproto_lastIndexOf(call FunctionCall) Value {
 
 	searchElement := call.Argument(0)
 
-	if arr := r.checkStdArrayObj(o); arr != nil {
+	if arr := r.checkStdArrayObjWithLength(o, length); arr != nil {
 		vals := arr.values
 		for k := fromIndex; k >= 0; k-- {
 			if v := vals[k]; v != nil && searchElement.StrictEquals(v) {
@@ -1056,7 +1059,7 @@ func (r *Runtime) arrayproto_copyWithin(call FunctionCall) Value {
 	}
 	final := relToIdx(relEnd, l)
 	count := min(final-from, l-to)
-	if arr := r.checkStdArrayObj(o); arr != nil {
+	if arr := r.checkStdArrayObjWithLength(o, l); arr != nil {
 		if count > 0 {
 			copy(arr.values[to:to+count], arr.values[from:from+count])
 		}
@@ -1099,7 +1102,7 @@ func (r *Runtime) arrayproto_fill(call FunctionCall) Value {
 	}
 	final := relToIdx(relEnd, l)
 	value := call.Argument(0)
-	if arr := r.checkStdArrayObj(o); arr != nil {
+	if arr := r.checkStdArrayObjWithLength(o, l); arr != nil {
 		for ; k < final; k++ {
 			arr.values[k] = value
 		}
@@ -1266,7 +1269,7 @@ func (r *Runtime) arrayproto_with(call FunctionCall) Value {
 		panic(r.newErrorf(r.getRangeError(), "Invalid index %d", relativeIndex))
 	}
 
-	if src := r.checkStdArrayObj(o); src != nil {
+	if src := r.checkStdArrayObjWithLength(o, length); src != nil {
 		a := make([]Value, 0, length)
 		for k := int64(0); k < length; k++ {
 			pk := valueInt(k)
@@ -1375,7 +1378,7 @@ func (r *Runtime) arrayproto_toSpliced(call FunctionCall) Value {
 		panic(r.NewTypeError("Invalid array length"))
 	}
 
-	if src := r.checkStdArrayObj(o); src != nil {
+	if src := r.checkStdArrayObjWithLength(o, length); src != nil {
 		var values []Value
 		if itemCount == actualSkipCount {
 			values = make([]Value, len(src.values))
@@ -1427,6 +1430,16 @@ func (r *Runtime) checkStdArrayObj(obj *Object) *arrayObject {
 		arr.length == uint32(len(arr.values)) &&
 		uint32(arr.objCount) == arr.length {
 
+		return arr
+	}
+
+	return nil
+}
+
+// checkStdArrayObjWithLength does the same as checkStdArrayObj, but also makes sure the length has not changed
+// since it was retrieved, which could happen when the arguments were converted.
+func (r *Runtime) checkStdArrayObjWithLength(obj *Object, length int64) *arrayObject {
+	if arr := r.checkStdArrayObj(obj); arr != nil && int64(arr.length) == length {
 		return arr
 	}
 

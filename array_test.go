@@ -265,3 +265,84 @@ func TestTemplatedArrayFrozenPrototypeLengthSetDoesNotConvert(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestArrayMethodsLengthChangedByArguments(t *testing.T) {
+	const SCRIPT = `
+	function check(name, expected, call, length) {
+		var a = [1, 2, 3, 4];
+		var res = call(a, function(value) {
+			return {
+				valueOf: function() {
+					while (a.length > length) {
+						delete a[a.length - 1];
+						a.length--;
+					}
+					return value;
+				}
+			};
+		});
+		assert(compareArray(res, expected), name + ": " + res);
+	}
+	check("fill", [9, 9, 9, 9], function(a, n) { return a.fill(9, n(0), 4); }, 0);
+	check("copyWithin", [1, 1], function(a, n) { return a.copyWithin(1, 0, n(3)); }, 1);
+	check("slice", [1, undefined, undefined], function(a, n) { return a.slice(0, n(3)); }, 1);
+	check("splice", [undefined, undefined], function(a, n) { return a.splice(1, n(2), 7, 8, 9); }, 0);
+	check("splice target", [1, 7, 8, 9, undefined], function(a, n) { a.splice(1, n(2), 7, 8, 9); return a; }, 1);
+	check("toSpliced", [1, 7, 8, 9, undefined], function(a, n) { return a.toSpliced(1, n(2), 7, 8, 9); }, 1);
+	check("with", [1, 7, undefined, undefined], function(a, n) { return a.with(n(1), 7); }, 1);
+	check("indexOf", [-1], function(a, n) { return [a.indexOf(3, n(1))]; }, 0);
+	check("lastIndexOf", [-1], function(a, n) { return [a.lastIndexOf(3, n(3))]; }, 0);
+	check("includes", [true], function(a, n) { return [a.includes(undefined, n(1))]; }, 0);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArraySortChangedByCompareFunction(t *testing.T) {
+	const SCRIPT = `
+	var a = [4, 2, 3, 1];
+	a.sort(function(x, y) {
+		a.length = 0;
+		return x - y;
+	});
+	assert(compareArray(a, [1, 2, 3, 4]), "shrunk: " + a);
+
+	a = [4, , 2, , 1];
+	a.sort(function(x, y) {
+		a.length = 1;
+		return x - y;
+	});
+	assert(compareArray(a, [1, 2, 4]), "shrunk with holes: " + a);
+
+	a = [3, , 1];
+	a.sort(function(x, y) {
+		a[1] = 2;
+		return x - y;
+	});
+	assert(compareArray(a, [1, 3, undefined]), "filled hole: " + a);
+	assert.sameValue(a.hasOwnProperty(2), false);
+	assert.sameValue(a.includes(undefined), true);
+
+	a = [4, 2, 3, 1];
+	assert.throws(Test262Error, function() {
+		a.sort(function(x, y) {
+			throw new Test262Error();
+		});
+	});
+	assert(compareArray(a, [4, 2, 3, 1]), "exception: " + a);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArraySpliceIntoItself(t *testing.T) {
+	const SCRIPT = `
+	var a = [1, 2, 3, 4], C = function() {};
+	C[Symbol.species] = function() {
+		return a;
+	};
+	a.constructor = C;
+	assert.sameValue(a.splice(1, 2, 5), a);
+	assert(compareArray(a, [2, 5, undefined]), "" + a);
+	assert.sameValue(a.hasOwnProperty(2), false);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
