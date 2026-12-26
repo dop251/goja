@@ -2,7 +2,6 @@ package goja
 
 import (
 	"math"
-	"slices"
 	"sync"
 )
 
@@ -76,10 +75,17 @@ func (r *Runtime) functionproto_hasInstance(call FunctionCall) Value {
 	return valueFalse
 }
 
+// createListFromArrayLike returns the items of a as arguments for a call. The items of a standard array are on
+// the stack, like the arguments of any other call, so the caller must restore vm.sp after the call.
 func (r *Runtime) createListFromArrayLike(a Value) []Value {
 	o := r.toObject(a)
 	if arr := r.checkStdArrayObj(o); arr != nil {
-		return slices.Clone(arr.values)
+		vm := r.vm
+		start := vm.sp
+		vm.sp += len(arr.values)
+		vm.stack.expand(vm.sp)
+		copy(vm.stack[start:], arr.values)
+		return vm.stack[start:vm.sp]
 	}
 	l := toLength(o.self.getStr("length", nil))
 	res := make([]Value, 0, l)
@@ -89,7 +95,7 @@ func (r *Runtime) createListFromArrayLike(a Value) []Value {
 	return res
 }
 
-// argumentsFor returns the items of the array-like a as arguments for f.
+// argumentsFor returns the items of the array-like a as arguments for f. The caller must restore vm.sp after the call.
 func (r *Runtime) argumentsFor(f, a Value) []Value {
 	if f, ok := f.(*Object); ok {
 		// JS functions copy their arguments to the stack before they run any code.
@@ -104,6 +110,7 @@ func (r *Runtime) argumentsFor(f, a Value) []Value {
 
 func (r *Runtime) functionproto_apply(call FunctionCall) Value {
 	var args []Value
+	sp := r.vm.sp
 
 	argArray := call.Argument(1)
 	if !IsUndefined(argArray) && !IsNull(argArray) {
@@ -111,10 +118,12 @@ func (r *Runtime) functionproto_apply(call FunctionCall) Value {
 	}
 
 	f := r.toCallable(call.This)
-	return f(FunctionCall{
+	res := f(FunctionCall{
 		This:      call.Argument(0),
 		Arguments: nilSafeArgs(args),
 	})
+	r.vm.sp = sp
+	return res
 }
 
 func (r *Runtime) functionproto_call(call FunctionCall) Value {

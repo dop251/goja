@@ -66,3 +66,24 @@ func TestApplyArrayChangedByCallee(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestApplyArgumentsOnStack(t *testing.T) {
+	const SCRIPT = `
+	function useStack(depth, ...args) {
+		return depth > 0 ? useStack(depth - 1, 7, 8, 9) : args.length;
+	}
+	const numbers = [{valueOf() { useStack(1000); return 1; }}, 2, {valueOf() { return Math.max.apply(null, [3, 4]); }}, 3];
+	const throwing = [1, {valueOf() { throw new Test262Error(); }}, 3];
+
+	function check(first, second) {
+		const local = "local";
+		for (const f of [a => Math.max.apply(null, a), a => Reflect.apply(Math.max, null, a), a => Reflect.construct(Date, a)]) {
+			assert.throws(Test262Error, () => f(throwing));
+		}
+		assert(compareArray([first, Math.max.apply(null, numbers), second, Reflect.apply(Math.max, null, numbers), local],
+			[1, 4, 2, 4, "local"]));
+	}
+	check(1, 2);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

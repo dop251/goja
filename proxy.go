@@ -3,6 +3,7 @@ package goja
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/dop251/goja/unistring"
 )
@@ -293,11 +294,11 @@ func (h *jsProxyHandler) ownKeys(target *Object) (*Object, bool) {
 }
 
 func (h *jsProxyHandler) apply(target *Object, this Value, args []Value) (Value, bool) {
-	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(args))
+	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(slices.Clone(args)))
 }
 
 func (h *jsProxyHandler) construct(target *Object, args []Value, newTarget *Object) (Value, bool) {
-	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(args), newTarget)
+	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(slices.Clone(args)), newTarget)
 }
 
 type proxyObject struct {

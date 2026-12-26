@@ -83,9 +83,17 @@ func (r *Runtime) builtin_newWeakSet(args []Value, newTarget *Object) *Object {
 				if adderFn == nil {
 					panic(r.NewTypeError("WeakSet.add in missing"))
 				}
-				r.getIterator(arg, nil).iterate(func(item Value) {
-					adderFn(FunctionCall{This: o, Arguments: []Value{item}})
-				})
+				ir := r.getIterator(arg, nil)
+				if _, ok := ir.iterator.self.(*arrayIterObject); ok {
+					// Array iterators have no return() to call if adder throws, so iterate() is not needed.
+					for item, ok := ir.stepValue(); ok; item, ok = ir.stepValue() {
+						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
+					}
+				} else {
+					ir.iterate(func(item Value) {
+						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
+					})
+				}
 			}
 		}
 	}

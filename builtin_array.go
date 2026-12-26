@@ -281,7 +281,13 @@ func (r *Runtime) arrayproto_toLocaleString(call FunctionCall) Value {
 		if i > 0 {
 			buf.WriteRune(',')
 		}
-		item := array.self.getIdx(valueInt(i), nil)
+		var item Value
+		// toLocaleString() of the previous item can change the array.
+		if arr := r.checkStdArrayObj(array); arr != nil && i < int64(arr.length) {
+			item = arr.values[i]
+		} else {
+			item = array.self.getIdx(valueInt(i), nil)
+		}
 		r.writeItemLocaleString(item, &buf)
 	}
 

@@ -1,9 +1,13 @@
 package goja
 
 func (r *Runtime) builtin_reflect_apply(call FunctionCall) Value {
-	return r.toCallable(call.Argument(0))(FunctionCall{
+	f := r.toCallable(call.Argument(0))
+	sp := r.vm.sp
+	res := f(FunctionCall{
 		This:      call.Argument(1),
 		Arguments: r.argumentsFor(call.Argument(0), call.Argument(2))})
+	r.vm.sp = sp
+	return res
 }
 
 func (r *Runtime) toConstructor(v Value) func(args []Value, newTarget *Object) *Object {
@@ -23,7 +27,10 @@ func (r *Runtime) builtin_reflect_construct(call FunctionCall) Value {
 	} else {
 		newTarget = target
 	}
-	return ctor(r.createListFromArrayLike(call.Argument(1)), r.toObject(newTarget))
+	sp := r.vm.sp
+	res := ctor(r.createListFromArrayLike(call.Argument(1)), r.toObject(newTarget))
+	r.vm.sp = sp
+	return res
 }
 
 func (r *Runtime) builtin_reflect_defineProperty(call FunctionCall) Value {

@@ -1642,3 +1642,27 @@ func TestNativeProxyHasAndGetIdx(t *testing.T) {
 	}
 	run("2,3", "HasIdx 0,HasIdx 1,HasIdx 2")
 }
+
+func TestProxy_trap_keeps_arguments(t *testing.T) {
+	const SCRIPT = `
+	const kept = [];
+	const p = new Proxy(function() {}, {
+		apply(target, thisArg, args) { kept.push(args); },
+		construct(target, args) { kept.push(args); return {}; }
+	});
+	function useStack(depth, ...args) {
+		return depth > 0 ? useStack(depth - 1, 7, 8, 9) : args;
+	}
+	useStack(100);
+	p(1, 2);
+	new p(3, 4);
+	p.apply(null, [5, 6]);
+	useStack(100);
+	assert.sameValue(JSON.stringify(kept), "[[1,2],[3,4],[5,6]]");
+
+	const source = [1, 2];
+	new Proxy(function() {}, {apply(target, thisArg, args) { args[0] = "x"; }}).apply(null, source);
+	assert(compareArray(source, [1, 2]));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
