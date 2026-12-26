@@ -257,6 +257,10 @@ func (o *objectGoArrayReflect) defineOwnPropertyIdx(idx valueInt, descr Property
 		}
 		val := descr.Value
 		if val == nil {
+			if i < o.fieldsValue.Len() {
+				// no new value (e.g. Object.seal()), keep the current one
+				return true
+			}
 			val = _undefined
 		}
 		return o.putIdx(i, val, throw)
@@ -272,6 +276,10 @@ func (o *objectGoArrayReflect) defineOwnPropertyStr(name unistring.String, descr
 		}
 		val := descr.Value
 		if val == nil {
+			if idx < o.fieldsValue.Len() {
+				// no new value (e.g. Object.seal()), keep the current one
+				return true
+			}
 			val = _undefined
 		}
 		return o.putIdx(idx, val, throw)
