@@ -583,6 +583,8 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 			val := a.values[i]
 			if p, ok := val.(*valueProperty); ok {
 				val = p.get(a.val)
+			} else if val == nil {
+				val = nilSafe(a.getIdx(valueInt(i), nil))
 			}
 			err := r.toReflectValue(val, dst.Index(i), ctx)
 			if err != nil {
