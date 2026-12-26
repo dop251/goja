@@ -85,7 +85,8 @@ func (r *Runtime) createListFromArrayLike(a Value) []Value {
 		vm.sp += len(arr.values)
 		vm.stack.expand(vm.sp)
 		copy(vm.stack[start:], arr.values)
-		return vm.stack[start:vm.sp]
+		// The capacity is limited, so that append() in a Go function does not write to the stack.
+		return vm.stack[start:vm.sp:vm.sp]
 	}
 	l := toLength(o.self.getStr("length", nil))
 	res := make([]Value, 0, l)

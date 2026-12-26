@@ -87,3 +87,24 @@ func TestApplyArgumentsOnStack(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestApplyNativeAppendsToArguments(t *testing.T) {
+	vm := New()
+	vm.Set("f", func(call FunctionCall) Value {
+		args := append(call.Arguments, vm.ToValue("appended"))
+		callback, _ := AssertFunction(call.Argument(0))
+		if _, err := callback(_undefined); err != nil {
+			t.Fatal(err)
+		}
+		return args[len(args)-1]
+	})
+	for _, script := range []string{"f.apply(null, [() => 1, 2])", "Reflect.apply(f, null, [() => 1, 2])"} {
+		res, err := vm.RunString(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.StrictEquals(asciiString("appended")) {
+			t.Fatalf("%s: %v", script, res)
+		}
+	}
+}
