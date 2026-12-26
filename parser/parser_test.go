@@ -652,6 +652,17 @@ func TestParserErr(t *testing.T) {
 		test(`function* g() { return (a = (yield)) => a; }`, "(anonymous): Line 1:30 Yield expression not allowed in formal parameter")
 		test(`function* g() { return (a = ((yield))) => a; }`, "(anonymous): Line 1:31 Yield expression not allowed in formal parameter")
 		test(`async function f() { return (a = (await 1)) => a; }`, "(anonymous): Line 1:35 Illegal await-expression in formal parameters of async function")
+		// Functions nested in parameters are not a part of them.
+		test(`function f(a = async function() { (await 1); }) {}`, nil)
+		test(`function f(a = function*() { (yield 1); }) {}`, nil)
+		test(`function f(a = async () => (await 1)) {}`, nil)
+		test(`function f({a = class { async m() { return (await 1); } }}) {}`, nil)
+		test(`var f = (a = async function() { (await 1); }) => a;`, nil)
+		test(`var f = (a = function*() { (yield 1); }) => a;`, nil)
+		test(`var f = async (a = async () => (await 1)) => a;`, nil)
+		test(`var f = async (a = function() { return (await); }) => a;`, nil)
+		test(`async function f(a = async function() { (await 1); }, b = (await 1)) {}`, "(anonymous): Line 1:66 Unexpected token await")
+		test(`async function f() { return (a = async () => (await 1), b = await 1) => a; }`, "(anonymous): Line 1:61 Illegal await-expression in formal parameters of async function")
 		// Without the enclosing arrow, the same nested covers are plain expressions.
 		test(`var x = async(a = (await));`, nil)
 		test(`function* g() { return (a = (yield)); }`, nil)
