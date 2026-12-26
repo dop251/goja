@@ -391,6 +391,9 @@ func TestEscapeInvalidUtf16(t *testing.T) {
 	if s := escapeInvalidUtf16(unicodeStringFromRunes([]rune{'t', '\\', 0xD800, 'p'})); s != `t\\\ud800p` {
 		t.Fatal(s)
 	}
+	if s := escapeInvalidUtf16(unicodeStringFromRunes([]rune{0xD800, '\\', 0xDC00, 'p'})); s != `\ud800\\\udc00p` {
+		t.Fatal(s)
+	}
 }
 
 func TestRegexpAssertion(t *testing.T) {

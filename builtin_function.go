@@ -28,14 +28,14 @@ func (r *Runtime) functionCtor(args []Value, proto *Object, async, generator boo
 			if i > 0 {
 				sb.WriteByte(',')
 			}
-			sb.WriteString(escapeInvalidUtf16(arg.toString()))
+			writeEscapedUtf16(&sb, arg.toString())
 		}
 	}
 	sb.WriteByte('\n')
 	paramsEnd := sb.Len()
 	sb.WriteString(") {\n")
 	if len(args) > 0 {
-		sb.WriteString(escapeInvalidUtf16(args[len(args)-1].toString()))
+		writeEscapedUtf16(&sb, args[len(args)-1].toString())
 	}
 	sb.WriteByte('\n')
 	bodyEnd := sb.Len()
