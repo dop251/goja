@@ -1008,3 +1008,114 @@ func TestArrayWithReadsLengthBeforeIndex(t *testing.T) {
 	`
 	testScript(SCRIPT, asciiString("1,9,3;get length,valueOf,get 0,get 2;RangeError;get length,valueOf"), t)
 }
+
+func TestArrayChangedWhileConvertingArguments(t *testing.T) {
+	const SCRIPT = `
+	let a;
+	function shrink(n) {
+		a = [1, 2, 3, 4, 5];
+		return {valueOf() { a.splice(0, 3); return n; }};
+	}
+	function grow(n) {
+		a = [1, 2, 3, 4, 5];
+		return {valueOf() { a.unshift(7, 8, 9); return n; }};
+	}
+
+	let i = shrink(4);
+	assert.sameValue(a.indexOf(5, i), -1);
+	i = grow(0);
+	assert.sameValue(a.indexOf(5, i), -1);
+	i = shrink(4);
+	assert.sameValue(a.lastIndexOf(4, i), 0);
+	i = shrink(3);
+	assert.sameValue(a.includes(undefined, i), true);
+	i = grow(0);
+	assert.sameValue(a.includes(5, i), false);
+
+	i = shrink(3);
+	assert.sameValue(a.fill("x", i), a);
+	assert.sameValue(JSON.stringify(a), '[4,5,null,"x","x"]');
+	assert.sameValue(2 in a, false);
+
+	i = shrink(3);
+	assert.sameValue(a.copyWithin(i, 0), a);
+	assert.sameValue(JSON.stringify(a), '[4,5,null,4,5]');
+
+	i = shrink(1);
+	assert(compareArray(a.with(i, "x"), [4, "x", undefined, undefined, undefined]));
+	i = shrink(1);
+	assert(compareArray(a.toSpliced(i, 1), [4, undefined, undefined, undefined]));
+	i = grow(1);
+	assert(compareArray(a.toSpliced(i, 1, "x"), [7, "x", 9, 1, 2]));
+
+	i = shrink(1);
+	const deleted = a.splice(i, 2, "x");
+	assert.sameValue(JSON.stringify(deleted), '[5,null]');
+	assert.sameValue(1 in deleted, false);
+	assert.sameValue(JSON.stringify(a), '[4,"x",null,null]');
+	assert.sameValue(2 in a, false);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArraySpliceChangedBySpecies(t *testing.T) {
+	const SCRIPT = `
+	let a = [1, 2, 3, 4, 5];
+	const res = new Proxy([], {
+		defineProperty(target, key, desc) {
+			a.length = 1;
+			return Reflect.defineProperty(target, key, desc);
+		}
+	});
+	a.constructor = {[Symbol.species]: function() { return res; }};
+	assert.sameValue(a.splice(0, 3), res);
+	assert.sameValue(JSON.stringify(res), "[1,null,null]");
+	assert.sameValue(a.length, 2);
+	assert.sameValue(0 in a, false);
+
+	a = [1, 2, 3, 4, 5];
+	a.constructor = {[Symbol.species]: function() { return a; }};
+	assert.sameValue(a.splice(0, 3), a);
+	assert.sameValue(a.length, 2);
+	assert.sameValue(0 in a, false);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayChangedWhileSorting(t *testing.T) {
+	const SCRIPT = `
+	let a = [3, 1, 2];
+	a.sort((x, y) => { a.length = 1; return x - y; });
+	assert(compareArray(a, [1, 2, 3]));
+
+	a = [3, 1, 2];
+	a.sort((x, y) => { a[3] = "x"; return x - y; });
+	assert(compareArray(a, [1, 2, 3, "x"]));
+
+	const b = {toString() { a.length = 0; return "b"; }};
+	a = [b, "a"];
+	a.sort();
+	assert(compareArray(a, ["a", b]));
+
+	a = [3, 1, 2];
+	assert.throws(Test262Error, () => a.sort((x, y) => {
+		if (x + y === 3) {
+			throw new Test262Error();
+		}
+		return x - y;
+	}));
+	assert(compareArray(a, [3, 1, 2]));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayChangedByToLocaleString(t *testing.T) {
+	const SCRIPT = `
+	const a = [{toLocaleString() {
+		Object.defineProperty(a, 1, {get() { return "getter"; }});
+		return "first";
+	}}, "second"];
+	a.toLocaleString();
+	`
+	testScript(SCRIPT, asciiString("first,getter"), t)
+}

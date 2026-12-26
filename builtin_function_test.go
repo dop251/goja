@@ -52,3 +52,17 @@ func TestAsyncFunctionPrototypeConstructor(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestApplyArrayChangedByCallee(t *testing.T) {
+	const SCRIPT = `
+	let a;
+	function args(first, ...rest) {
+		a = [{valueOf() { a.length = 0; return first; }}, ...rest];
+		return a;
+	}
+	assert.sameValue(Math.max.apply(null, args(1, 2, 3)), 3);
+	assert.sameValue(Reflect.apply(Math.max, null, args(1, 2, 3)), 3);
+	assert.sameValue(Reflect.construct(Date, args(2000, 5, 7)).getTime(), new Date(2000, 5, 7).getTime());
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

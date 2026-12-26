@@ -259,6 +259,19 @@ func TestGoSliceSort(t *testing.T) {
 	}
 }
 
+func TestGoSliceShrinkWhileSorting(t *testing.T) {
+	vm := New()
+	s := []interface{}{4, 2, 3}
+	vm.Set("s", &s)
+	_, err := vm.RunString(`s.sort((x, y) => { s.length = 1; return x - y; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 || s[0] != 4 {
+		t.Fatalf("val: %v", s)
+	}
+}
+
 func TestGoSliceToString(t *testing.T) {
 	vm := New()
 	s := []interface{}{4, 2, 3}

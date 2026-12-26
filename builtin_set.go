@@ -420,10 +420,9 @@ func (r *Runtime) builtin_newSet(args []Value, newTarget *Object) *Object {
 	if len(args) > 0 {
 		if arg := args[0]; arg != nil && arg != _undefined && arg != _null {
 			adder := so.getStr("add", nil)
-			stdArr := r.checkStdArray(arg)
 			if adder == r.global.setAdder {
 				ir := r.getIterator(arg, nil)
-				if stdArr != nil && ir.nextRes != nil {
+				if stdArr := r.checkStdArray(arg); stdArr != nil && ir.nextRes != nil {
 					for _, v := range stdArr.values {
 						so.m.set(v, nil)
 					}
@@ -437,16 +436,9 @@ func (r *Runtime) builtin_newSet(args []Value, newTarget *Object) *Object {
 				if adderFn == nil {
 					panic(r.NewTypeError("Set.add is missing"))
 				}
-				ir := r.getIterator(arg, nil)
-				if stdArr != nil && ir.nextRes != nil {
-					for _, item := range stdArr.values {
-						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
-					}
-				} else {
-					ir.iterate(func(item Value) {
-						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
-					})
-				}
+				r.getIterator(arg, nil).iterate(func(item Value) {
+					adderFn(FunctionCall{This: o, Arguments: []Value{item}})
+				})
 			}
 		}
 	}

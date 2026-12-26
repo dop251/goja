@@ -2,6 +2,7 @@ package goja
 
 import (
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -78,7 +79,7 @@ func (r *Runtime) functionproto_hasInstance(call FunctionCall) Value {
 func (r *Runtime) createListFromArrayLike(a Value) []Value {
 	o := r.toObject(a)
 	if arr := r.checkStdArrayObj(o); arr != nil {
-		return arr.values
+		return slices.Clone(arr.values)
 	}
 	l := toLength(o.self.getStr("length", nil))
 	res := make([]Value, 0, l)
@@ -88,12 +89,25 @@ func (r *Runtime) createListFromArrayLike(a Value) []Value {
 	return res
 }
 
+// argumentsFor returns the items of the array-like a as arguments for f.
+func (r *Runtime) argumentsFor(f, a Value) []Value {
+	if f, ok := f.(*Object); ok {
+		// JS functions copy their arguments to the stack before they run any code.
+		if _, ok := f.self.(interface{ prepareForVmCall(FunctionCall) }); ok {
+			if arr := r.checkStdArrayObj(r.toObject(a)); arr != nil {
+				return arr.values
+			}
+		}
+	}
+	return r.createListFromArrayLike(a)
+}
+
 func (r *Runtime) functionproto_apply(call FunctionCall) Value {
 	var args []Value
 
 	argArray := call.Argument(1)
 	if !IsUndefined(argArray) && !IsNull(argArray) {
-		args = r.createListFromArrayLike(argArray)
+		args = r.argumentsFor(call.This, argArray)
 	}
 
 	f := r.toCallable(call.This)
