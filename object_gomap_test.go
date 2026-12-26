@@ -326,3 +326,31 @@ func TestGoMapUnicode(t *testing.T) {
 		t.Fatalf("Unexpected value: %v", res)
 	}
 }
+
+func TestGoMapEquality(t *testing.T) {
+	type S struct {
+		M map[string]int
+	}
+	m := map[string]interface{}{}
+	m["self"] = m
+	mr := map[string]int{"a": 1}
+	vm := New()
+	vm.Set("m", m)
+	vm.Set("o", map[string]interface{}{
+		"m":    m,
+		"mr":   mr,
+		"copy": map[string]int{"a": 1},
+	})
+	vm.Set("a", []interface{}{1, m, mr})
+	vm.Set("s", &S{M: mr})
+	vm.testScriptWithTestLib(`
+	assert(o.m === o.m, "map[string]interface{}");
+	assert(o.m === m && m.self === m);
+	assert(o.mr === o.mr, "map[string]int");
+	assert(o.mr === s.M && s.M === s.M);
+	assert(o.mr !== o.copy);
+	assert.sameValue(a.indexOf(o.m), 1);
+	assert.sameValue(a.indexOf(o.mr), 2);
+	assert.throws(TypeError, () => JSON.stringify(m), "circular structure");
+	`, _undefined, t)
+}

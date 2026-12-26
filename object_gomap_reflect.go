@@ -247,6 +247,18 @@ func (o *objectGoMapReflect) deleteIdx(idx valueInt, throw bool) bool {
 	return true
 }
 
+// sameGoMap returns true if both values refer to the same non-nil map.
+func sameGoMap(a, b reflect.Value) bool {
+	return a.Type() == b.Type() && !a.IsNil() && a.Pointer() == b.Pointer()
+}
+
+func (o *objectGoMapReflect) equal(other objectImpl) bool {
+	if other, ok := other.(*objectGoMapReflect); ok {
+		return o.fieldsValue == other.fieldsValue || sameGoMap(o.fieldsValue, other.fieldsValue)
+	}
+	return false
+}
+
 type gomapReflectPropIter struct {
 	o    *objectGoMapReflect
 	keys []reflect.Value
