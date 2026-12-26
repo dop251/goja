@@ -2,6 +2,7 @@ package goja
 
 import (
 	"testing"
+	"time"
 )
 
 func TestGoReflectArray(t *testing.T) {
@@ -301,4 +302,114 @@ func TestReflectArrayToString(t *testing.T) {
 	if exp := res.Export(); exp != "0,0" {
 		t.Fatal(exp)
 	}
+}
+
+func TestGoSliceOfReferencesMove(t *testing.T) {
+	type item struct {
+		X int
+	}
+	newRuntime := func() (vm *Runtime, items []*item, durations []time.Duration, maps []map[string]int, funcs []func() int) {
+		items = []*item{{1}, {2}, {3}}
+		durations = []time.Duration{1, 2, 3}
+		maps = []map[string]int{{"X": 1}, {"X": 2}, {"X": 3}}
+		funcs = []func() int{func() int { return 1 }, func() int { return 2 }, func() int { return 3 }}
+		vm = New()
+		vm.Set("items", &items)
+		vm.Set("durations", &durations)
+		vm.Set("maps", &maps)
+		vm.Set("funcs", &funcs)
+		return
+	}
+
+	t.Run("reverse", func(t *testing.T) {
+		vm, items, durations, maps, _ := newRuntime()
+		vm.testScriptWithTestLib(`
+		funcs.reverse();
+		assert(compareArray(funcs.map(f => f()), [3, 2, 1]));
+		[items, durations, maps].forEach(a => a.reverse());
+		`, _undefined, t)
+		for i := 0; i < 3; i++ {
+			if want := 3 - i; items[i].X != want || durations[i] != time.Duration(want) || maps[i]["X"] != want {
+				t.Fatal(i, items[i].X, durations[i], maps[i]["X"])
+			}
+		}
+	})
+
+	t.Run("shift and pop", func(t *testing.T) {
+		vm, items, _, _, _ := newRuntime()
+		first, last := items[0], items[2]
+		vm.testScriptWithTestLib(`
+		assert.sameValue(+durations.shift(), 1);
+		assert.sameValue(+durations.pop(), 3);
+		assert.sameValue(maps.shift().X, 1);
+		assert.sameValue(maps.pop().X, 3);
+		assert.sameValue(funcs.shift()(), 1);
+		assert.sameValue(funcs.pop()(), 3);
+		const first = items.shift(), last = items.pop();
+		assert.sameValue(first.X, 1);
+		assert.sameValue(last.X, 3);
+		`, _undefined, t)
+		// The values must also be exported to the original pointers
+		if v := vm.Get("first").Export(); v != first {
+			t.Fatal(v)
+		}
+		if v := vm.Get("last").Export(); v != last {
+			t.Fatal(v)
+		}
+	})
+
+	t.Run("assign", func(t *testing.T) {
+		vm, items, _, _, _ := newRuntime()
+		item0 := items[0]
+		vm.testScriptWithTestLib(`
+		var item = items[0], d = durations[0], m = maps[0], f = funcs[0];
+		for (const a of [items, durations, maps, funcs]) {
+			a[0] = a[1];
+		}
+		assert.sameValue(item.X, 1);
+		assert.sameValue(+d, 1);
+		assert.sameValue(m.X, 1);
+		assert.sameValue(f(), 1);
+		assert.sameValue(+durations[0], 2);
+		`, _undefined, t)
+		if v := vm.Get("item").Export(); v != item0 {
+			t.Fatal(v)
+		}
+	})
+}
+
+func TestCopyOnChangeNested(t *testing.T) {
+	type inner struct {
+		X int
+	}
+	type outer struct {
+		Inner inner
+		Arr   [1]inner
+		D     time.Duration
+	}
+	newOuter := func(i int) outer {
+		return outer{Inner: inner{i}, Arr: [1]inner{{i}}, D: time.Duration(i)}
+	}
+	s := []outer{newOuter(1), newOuter(2), newOuter(3)}
+	vm := New()
+	vm.Set("s", s)
+	vm.testScriptWithTestLib(`
+	const first = s[0], inner = first.Inner, elt = first.Arr[0], d = first.D;
+	s.sort((a, b) => b.Inner.X - a.Inner.X);
+	assert(compareArray(s.map(o => o.Inner.X), [3, 2, 1]), "Inner");
+	assert(compareArray(s.map(o => o.Arr[0].X), [3, 2, 1]), "Arr");
+	assert(compareArray(s.map(o => +o.D), [3, 2, 1]), "D");
+	const check = (msg) => {
+		assert.sameValue(first.Inner.X, 1, msg);
+		assert.sameValue(inner.X, 1, msg);
+		assert.sameValue(elt.X, 1, msg);
+		assert.sameValue(+d, 1, msg);
+	}
+	check("sort");
+	inner.X = 4;
+	assert.sameValue(s[2].Inner.X, 4, "still a reference");
+	inner.X = 1;
+	s[2] = s[0];
+	check("replaced");
+	`, _undefined, t)
 }

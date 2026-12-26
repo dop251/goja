@@ -340,6 +340,17 @@ func (o *objectGoArrayReflect) iterateStringKeys() iterNextFunc {
 	}).next
 }
 
+func (o *objectGoArrayReflect) setReflectValue(v reflect.Value) {
+	o.objectGoReflect.setReflectValue(v)
+	if v.Kind() == reflect.Array {
+		for i, w := range o.valueCache {
+			if w != nil {
+				w.setReflectValue(v.Index(i))
+			}
+		}
+	}
+}
+
 func (o *objectGoArrayReflect) sortLen() int {
 	return o.fieldsValue.Len()
 }

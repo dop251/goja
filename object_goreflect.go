@@ -244,11 +244,24 @@ func (o *objectGoReflect) elemToValue(ev reflect.Value) (Value, reflectValueWrap
 		ev = ev.Elem()
 	}
 
-	if ev.Kind() == reflect.Invalid {
+	switch ev.Kind() {
+	case reflect.Invalid:
 		return _null, nil
+	case reflect.Pointer, reflect.Func, reflect.Chan:
+		// These are references, the resulting value must not depend on the variable ev was read from.
+		ev = reflect.ValueOf(ev.Interface())
 	}
 
-	return o.val.runtime.toValue(ev.Interface(), ev), nil
+	ret := o.val.runtime.toValue(ev.Interface(), ev)
+	if ev.CanAddr() {
+		// The wrapper uses the variable, it must be detached before the variable is changed.
+		if obj, ok := ret.(*Object); ok {
+			if w, ok := obj.self.(reflectValueWrapper); ok {
+				return ret, w
+			}
+		}
+	}
+	return ret, nil
 }
 
 func (o *objectGoReflect) _getFieldValue(name string) Value {
@@ -534,6 +547,14 @@ func (o *objectGoReflect) setReflectValue(v reflect.Value) {
 	o.fieldsValue = v
 	o.origValue = v
 	o.methodsValue = v.Addr()
+	for name, w := range o.valueCache {
+		if field, err := v.FieldByIndexErr(o.fieldsInfo.Fields[name].Index); err == nil {
+			w.setReflectValue(field)
+		} else {
+			// belongs to an embedded pointer, which is now nil
+			delete(o.valueCache, name)
+		}
+	}
 }
 
 func (o *objectGoReflect) esValue() Value {
