@@ -541,3 +541,18 @@ func BenchmarkGoSliceReflectSet(b *testing.B) {
 		a.Set("0", v)
 	}
 }
+
+func TestGoSliceReflectDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", []int{0, 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
+}

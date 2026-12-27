@@ -540,3 +540,29 @@ func TestSharedDynamicArray(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDynamicObjectDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", vm.NewDynamicObject(&testDynObject{r: vm, m: map[string]Value{"1": intToValue(42)}}))
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	`, _undefined, t)
+}
+
+func TestDynamicArrayDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", vm.NewDynamicArray(&testDynArray{r: vm, a: []Value{intToValue(0), intToValue(42)}}))
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	`, _undefined, t)
+}
