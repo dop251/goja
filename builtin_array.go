@@ -369,6 +369,7 @@ func (r *Runtime) arrayproto_slice(call FunctionCall) Value {
 		start++
 		n++
 	}
+	a.self.setOwnStr("length", intToValue(n), true)
 	return a
 }
 
@@ -444,17 +445,10 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 		panic(r.NewTypeError("Invalid array length"))
 	}
 	a := arraySpeciesCreate(o, actualDeleteCount)
-	if src := r.checkStdArrayObj(o); src != nil && int64(len(src.values)) == length {
-		if dst := r.checkStdArrayObjWithProto(a); dst != nil {
-			values := make([]Value, actualDeleteCount)
-			copy(values, src.values[actualStart:])
-			setArrayValues(dst, values)
-		} else {
-			for k := int64(0); k < actualDeleteCount; k++ {
-				createDataPropertyOrThrow(a, intToValue(k), src.values[k+actualStart])
-			}
-			a.self.setOwnStr("length", intToValue(actualDeleteCount), true)
-		}
+	if src, dst := r.checkStdArrayObj(o), r.checkStdArrayObjWithProto(a); src != nil && dst != nil && src != dst && int64(len(src.values)) == length {
+		deleted := make([]Value, actualDeleteCount)
+		copy(deleted, src.values[actualStart:])
+		setArrayValues(dst, deleted)
 		var values []Value
 		if itemCount < actualDeleteCount {
 			values = src.values
@@ -488,6 +482,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 				createDataPropertyOrThrow(a, valueInt(k), nilSafe(o.self.getIdx(from, nil)))
 			}
 		}
+		a.self.setOwnStr("length", intToValue(actualDeleteCount), true)
 
 		if itemCount < actualDeleteCount {
 			for k := actualStart; k < length-actualDeleteCount; k++ {

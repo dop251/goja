@@ -277,7 +277,50 @@ func TestArrayProtoStaleLength(t *testing.T) {
 			return Object.setPrototypeOf([], null);
 		};
 		var res = a.slice(2, 4);
-		assert.sameValue(res.length, 0, "length");
+		assert.sameValue(res.length, 2, "length");
+		assert.sameValue(0 in res, false, "res[0] is hole");
+		assert.sameValue(1 in res, false, "res[1] is hole");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("splice_species_proxy_shrink", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3, 4];
+		a.constructor = {};
+		a.constructor[Symbol.species] = function() {
+			return new Proxy([], {
+				defineProperty: function(target, key, desc) {
+					a.length = 0;
+					return Reflect.defineProperty(target, key, desc);
+				}
+			});
+		};
+		var res = a.splice(1, 2, 99);
+		assert.sameValue(res.length, 2, "deleted length");
+		assert.sameValue(res[0], 2, "res[0]");
+		assert.sameValue(1 in res, false, "res[1] is hole");
+		assert.sameValue(a.length, 3, "new length");
+		assert.sameValue(0 in a, false, "a[0] is hole");
+		assert.sameValue(a[1], 99, "a[1]");
+		assert.sameValue(2 in a, false, "a[2] is hole");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("splice_species_returns_self", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3, 4];
+		a.constructor = {};
+		a.constructor[Symbol.species] = function() {
+			return a;
+		};
+		var res = a.splice(1, 2, 99);
+		assert.sameValue(res, a, "returns self");
+		assert.sameValue(a.length, 3, "new length");
+		assert.sameValue(a[0], 2, "a[0]");
+		assert.sameValue(a[1], 99, "a[1]");
+		assert.sameValue(2 in a, false, "a[2] is hole");
 		`
 		testScriptWithTestLib(SCRIPT, _undefined, t)
 	})
