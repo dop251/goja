@@ -431,7 +431,7 @@ func TestGoMapReflectNil(t *testing.T) {
 func TestGoMapReflectDefinePropertyWithoutValue(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		value interface{}
+		value any
 	}{
 		{"string keys", map[string]int{"1": 42}},
 		{"int keys", map[int]int{1: 42}},

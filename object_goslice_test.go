@@ -299,7 +299,7 @@ func TestGoSliceExternalLenUpdate(t *testing.T) {
 
 func TestGoSliceDefinePropertyWithoutValue(t *testing.T) {
 	vm := New()
-	vm.Set("o", []interface{}{0, 42})
+	vm.Set("o", []any{0, 42})
 	vm.testScriptWithTestLib(`
 	Object.defineProperty(o, "1", {enumerable: true});
 	assert.sameValue(o[1], 42, "string key");

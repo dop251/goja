@@ -329,7 +329,7 @@ func TestGoMapUnicode(t *testing.T) {
 
 func TestGoMapDefinePropertyWithoutValue(t *testing.T) {
 	vm := New()
-	vm.Set("o", map[string]interface{}{"1": 42})
+	vm.Set("o", map[string]any{"1": 42})
 	vm.testScriptWithTestLib(`
 	Object.defineProperty(o, "1", {enumerable: true});
 	assert.sameValue(o[1], 42, "string key");
