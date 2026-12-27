@@ -294,11 +294,11 @@ func (h *jsProxyHandler) ownKeys(target *Object) (*Object, bool) {
 }
 
 func (h *jsProxyHandler) apply(target *Object, this Value, args []Value) (Value, bool) {
-	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(slices.Clone(args)))
+	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(args))
 }
 
 func (h *jsProxyHandler) construct(target *Object, args []Value, newTarget *Object) (Value, bool) {
-	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(slices.Clone(args)), newTarget)
+	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(args), newTarget)
 }
 
 type proxyObject struct {
@@ -952,6 +952,8 @@ func (p *proxyObject) apply(call FunctionCall) Value {
 	if p.call == nil {
 		panic(p.val.runtime.NewTypeError("proxy target is not a function"))
 	}
+	// The arguments can be the items of an array or a part of the stack, and the handler can run script code.
+	call.Arguments = slices.Clone(call.Arguments)
 	if v, ok := p.checkHandler().apply(p.target, call.This, call.Arguments); ok {
 		return v
 	}
@@ -962,6 +964,7 @@ func (p *proxyObject) construct(args []Value, newTarget *Object) *Object {
 	if p.ctor == nil {
 		panic(p.val.runtime.NewTypeError("proxy target is not a constructor"))
 	}
+	args = slices.Clone(args)
 	if newTarget == nil {
 		newTarget = p.val
 	}

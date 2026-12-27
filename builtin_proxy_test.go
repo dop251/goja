@@ -1663,6 +1663,14 @@ func TestProxy_trap_keeps_arguments(t *testing.T) {
 	const source = [1, 2];
 	new Proxy(function() {}, {apply(target, thisArg, args) { args[0] = "x"; }}).apply(null, source);
 	assert(compareArray(source, [1, 2]));
+
+	const items = [{valueOf() { items.length = 0; return 1; }}, 2, 3];
+	assert.sameValue(new Proxy(Math.max, {}).apply(null, items), 3, "no trap");
+	const numbers = [1, 2, 3];
+	const handler = {get apply() { numbers.length = 0; }, get construct() { numbers.length = 0; }};
+	assert.sameValue(new Proxy(Math.max, handler).apply(null, numbers), 3, "apply getter");
+	numbers.push(1, 2, 3);
+	assert(compareArray(Reflect.construct(new Proxy(Array, handler), numbers), [1, 2, 3]), "construct getter");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

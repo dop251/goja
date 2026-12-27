@@ -31,8 +31,11 @@ func (r *Runtime) builtin_reflect_construct(call FunctionCall) Value {
 	return ctor(r.createListFromArrayLike(list), newTargetObj)
 }
 
-// copiesArgumentsFirst reports whether the constructor f copies its arguments to the stack before any script code runs.
+// copiesArgumentsFirst reports whether the constructor f copies its arguments before any script code runs.
 func copiesArgumentsFirst(f, newTarget *Object) bool {
+	if _, ok := f.self.(*proxyObject); ok {
+		return true
+	}
 	switch newTarget.self.(type) {
 	case *funcObject, *classFuncObject:
 	default:

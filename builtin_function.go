@@ -92,8 +92,9 @@ func (r *Runtime) createListFromArrayLike(a Value) []Value {
 // argumentsFor returns the items of the array-like a as arguments for f.
 func (r *Runtime) argumentsFor(f, a Value) []Value {
 	if f, ok := f.(*Object); ok {
-		// JS functions copy their arguments to the stack before they run any code.
-		if _, ok := f.self.(interface{ prepareForVmCall(FunctionCall) }); ok {
+		// JS functions and proxies copy their arguments before any script code runs.
+		switch f.self.(type) {
+		case interface{ prepareForVmCall(FunctionCall) }, *proxyObject:
 			if arr := r.checkStdArrayObj(r.toObject(a)); arr != nil {
 				return arr.values
 			}
