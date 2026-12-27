@@ -166,6 +166,24 @@ func TestDynamicObjectCustomProto(t *testing.T) {
 	}
 }
 
+func TestDynamicObjectCyclicProto(t *testing.T) {
+	vm := New()
+	vm.Set("o", vm.NewDynamicObject(&testDynObject{r: vm, m: make(map[string]Value)}))
+	vm.Set("o1", vm.NewDynamicObject(&testDynObject{r: vm, m: make(map[string]Value)}))
+	vm.Set("a", vm.NewDynamicArray(&testDynArray{r: vm}))
+	vm.testScriptWithTestLib(`
+	assert.throws(TypeError, () => Object.setPrototypeOf(o, o));
+	assert.throws(TypeError, () => Object.setPrototypeOf(a, a));
+	Object.setPrototypeOf(o1, o);
+	const child = Object.create(o1);
+	assert.throws(TypeError, () => Object.setPrototypeOf(o, o1));
+	assert.sameValue(Reflect.setPrototypeOf(o, child), false);
+	assert.sameValue(o.test, undefined);
+	assert(Reflect.setPrototypeOf(o, {test: 42}));
+	assert.sameValue(child.test, 42);
+	`, _undefined, t)
+}
+
 func TestDynamicArray(t *testing.T) {
 	vm := New()
 	dynObj := &testDynArray{
