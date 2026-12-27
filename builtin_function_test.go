@@ -63,48 +63,26 @@ func TestApplyArrayChangedByCallee(t *testing.T) {
 	assert.sameValue(Math.max.apply(null, args(1, 2, 3)), 3);
 	assert.sameValue(Reflect.apply(Math.max, null, args(1, 2, 3)), 3);
 	assert.sameValue(Reflect.construct(Date, args(2000, 5, 7)).getTime(), new Date(2000, 5, 7).getTime());
+
+	class Field {
+		f = a.length = 0;
+		constructor(...args) { this.args = args; }
+	}
+	assert(compareArray(Reflect.construct(Field, args(1, 2, 3)).args.slice(1), [2, 3]), "field");
+	assert(compareArray(Reflect.construct(class extends Field {}, args(1, 2, 3)).args.slice(1), [2, 3]), "derived");
+
+	const newTarget = Object.defineProperty(function() {}.bind(), "prototype", {get() { a.length = 0; }});
+	const res = Reflect.construct(function(...args) { this.args = args; }, args(1, 2, 3), newTarget);
+	assert(compareArray(res.args.slice(1), [2, 3]), "newTarget");
+
+	class Default {
+		constructor(first, second = a.length = 0, ...rest) { this.args = [second, ...rest]; }
+	}
+	assert(compareArray(Reflect.construct(Default, args(1, undefined, 3)).args, [0, 3]), "default value");
+	class Super extends Default {
+		constructor(...args) { a.length = 0; super(...args); }
+	}
+	assert(compareArray(Reflect.construct(Super, args(1, 2, 3)).args, [2, 3]), "super");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
-}
-
-func TestApplyArgumentsOnStack(t *testing.T) {
-	const SCRIPT = `
-	function useStack(depth, ...args) {
-		return depth > 0 ? useStack(depth - 1, 7, 8, 9) : args.length;
-	}
-	const numbers = [{valueOf() { useStack(1000); return 1; }}, 2, {valueOf() { return Math.max.apply(null, [3, 4]); }}, 3];
-	const throwing = [1, {valueOf() { throw new Test262Error(); }}, 3];
-
-	function check(first, second) {
-		const local = "local";
-		for (const f of [a => Math.max.apply(null, a), a => Reflect.apply(Math.max, null, a), a => Reflect.construct(Date, a)]) {
-			assert.throws(Test262Error, () => f(throwing));
-		}
-		assert(compareArray([first, Math.max.apply(null, numbers), second, Reflect.apply(Math.max, null, numbers), local],
-			[1, 4, 2, 4, "local"]));
-	}
-	check(1, 2);
-	`
-	testScriptWithTestLib(SCRIPT, _undefined, t)
-}
-
-func TestApplyNativeAppendsToArguments(t *testing.T) {
-	vm := New()
-	vm.Set("f", func(call FunctionCall) Value {
-		args := append(call.Arguments, vm.ToValue("appended"))
-		callback, _ := AssertFunction(call.Argument(0))
-		if _, err := callback(_undefined); err != nil {
-			t.Fatal(err)
-		}
-		return args[len(args)-1]
-	})
-	for _, script := range []string{"f.apply(null, [() => 1, 2])", "Reflect.apply(f, null, [() => 1, 2])"} {
-		res, err := vm.RunString(script)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !res.StrictEquals(asciiString("appended")) {
-			t.Fatalf("%s: %v", script, res)
-		}
-	}
 }

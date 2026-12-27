@@ -1,13 +1,9 @@
 package goja
 
 func (r *Runtime) builtin_reflect_apply(call FunctionCall) Value {
-	f := r.toCallable(call.Argument(0))
-	sp := r.vm.sp
-	res := f(FunctionCall{
+	return r.toCallable(call.Argument(0))(FunctionCall{
 		This:      call.Argument(1),
 		Arguments: r.argumentsFor(call.Argument(0), call.Argument(2))})
-	r.vm.sp = sp
-	return res
 }
 
 func (r *Runtime) toConstructor(v Value) func(args []Value, newTarget *Object) *Object {
@@ -27,10 +23,31 @@ func (r *Runtime) builtin_reflect_construct(call FunctionCall) Value {
 	} else {
 		newTarget = target
 	}
-	sp := r.vm.sp
-	res := ctor(r.createListFromArrayLike(call.Argument(1)), r.toObject(newTarget))
-	r.vm.sp = sp
-	return res
+	newTargetObj := r.toObject(newTarget)
+	list := r.toObject(call.Argument(1))
+	if arr := r.checkStdArrayObj(list); arr != nil && copiesArgumentsFirst(r.toObject(target), newTargetObj) {
+		return ctor(arr.values, newTargetObj)
+	}
+	return ctor(r.createListFromArrayLike(list), newTargetObj)
+}
+
+// copiesArgumentsFirst reports whether the constructor f copies its arguments to the stack before any script code runs.
+func copiesArgumentsFirst(f, newTarget *Object) bool {
+	switch newTarget.self.(type) {
+	case *funcObject, *classFuncObject:
+	default:
+		return false // "prototype" can be a getter
+	}
+	switch f := f.self.(type) {
+	case *funcObject:
+		return true
+	case *classFuncObject:
+		if f.derived {
+			return f.prg != nil // the default constructor passes the arguments on
+		}
+		return f.initFields == nil
+	}
+	return false
 }
 
 func (r *Runtime) builtin_reflect_defineProperty(call FunctionCall) Value {
