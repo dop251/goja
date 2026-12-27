@@ -265,3 +265,69 @@ func TestTemplatedArrayFrozenPrototypeLengthSetDoesNotConvert(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestArrayProtoStaleLength(t *testing.T) {
+	t.Run("slice", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3, 4];
+		a.constructor = {};
+		a.constructor[Symbol.species] = function() {
+			delete a.constructor;
+			a.splice(0);
+			return Object.setPrototypeOf([], null);
+		};
+		var res = a.slice(2, 4);
+		assert.sameValue(res.length, 0, "length");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("splice", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3, 4];
+		var res = a.splice({ valueOf: function() { a.splice(0); return 2; } }, 1, 99);
+		assert.sameValue(res.length, 1, "deleted length");
+		assert.sameValue(0 in res, false, "deleted[0] is hole");
+		assert.sameValue(a.length, 4, "new length");
+		assert.sameValue(a[2], 99, "inserted item");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("with", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3];
+		var res = a.with({ valueOf: function() { a.splice(0); return 1; } }, 42);
+		assert.sameValue(res.length, 3, "length");
+		assert.sameValue(res[0], undefined, "res[0]");
+		assert.sameValue(res[1], 42, "res[1]");
+		assert.sameValue(res[2], undefined, "res[2]");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("toSpliced", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3, 4];
+		var res = a.toSpliced({ valueOf: function() { a.splice(0); return 2; } }, 1, 99);
+		assert.sameValue(res.length, 4, "length");
+		assert.sameValue(res[0], undefined, "res[0]");
+		assert.sameValue(res[1], undefined, "res[1]");
+		assert.sameValue(res[2], 99, "res[2]");
+		assert.sameValue(res[3], undefined, "res[3]");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+
+	t.Run("toSpliced_equal_count_shrunk", func(t *testing.T) {
+		const SCRIPT = `
+		var a = [1, 2, 3];
+		var res = a.toSpliced({ valueOf: function() { a.splice(1); return 1; } }, 1, 99);
+		assert.sameValue(res.length, 3, "length");
+		assert.sameValue(res[0], 1, "res[0]");
+		assert.sameValue(res[1], 99, "res[1]");
+		assert.sameValue(res[2], undefined, "res[2]");
+		`
+		testScriptWithTestLib(SCRIPT, _undefined, t)
+	})
+}
