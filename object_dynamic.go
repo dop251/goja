@@ -439,16 +439,27 @@ func (o *baseDynamicObject) checkDynamicObjectPropertyDescr(name fmt.Stringer, d
 	return true
 }
 
+func (o *dynamicObject) _define(prop string, val Value, throw bool) bool {
+	if val == nil {
+		if o.d.Has(prop) {
+			// no new value, keep the current one
+			return true
+		}
+		val = _undefined
+	}
+	return o._set(prop, val, throw)
+}
+
 func (o *dynamicObject) defineOwnPropertyStr(name unistring.String, desc PropertyDescriptor, throw bool) bool {
 	if o.checkDynamicObjectPropertyDescr(name, desc, throw) {
-		return o._set(name.String(), desc.Value, throw)
+		return o._define(name.String(), desc.Value, throw)
 	}
 	return false
 }
 
 func (o *dynamicObject) defineOwnPropertyIdx(name valueInt, desc PropertyDescriptor, throw bool) bool {
 	if o.checkDynamicObjectPropertyDescr(name, desc, throw) {
-		return o._set(name.String(), desc.Value, throw)
+		return o._define(name.String(), desc.Value, throw)
 	}
 	return false
 }
@@ -774,13 +785,24 @@ func (a *dynamicArray) _defineLength(desc PropertyDescriptor, throw bool) bool {
 	return true
 }
 
+func (a *dynamicArray) _defineIdx(idx int, val Value, throw bool) bool {
+	if val == nil {
+		if a._has(idx) {
+			// no new value, keep the current one
+			return true
+		}
+		val = _undefined
+	}
+	return a._setIdx(idx, val, throw)
+}
+
 func (a *dynamicArray) defineOwnPropertyStr(name unistring.String, desc PropertyDescriptor, throw bool) bool {
 	if name == "length" {
 		return a._defineLength(desc, throw)
 	}
 	if a.checkDynamicObjectPropertyDescr(name, desc, throw) {
 		if idx, ok := strToInt(name); ok {
-			return a._setIdx(idx, desc.Value, throw)
+			return a._defineIdx(idx, desc.Value, throw)
 		}
 		typeErrorResult(throw, "Cannot define property %q on a dynamic array", name.String())
 	}
@@ -789,7 +811,7 @@ func (a *dynamicArray) defineOwnPropertyStr(name unistring.String, desc Property
 
 func (a *dynamicArray) defineOwnPropertyIdx(name valueInt, desc PropertyDescriptor, throw bool) bool {
 	if a.checkDynamicObjectPropertyDescr(name, desc, throw) {
-		return a._setIdx(toIntStrict(int64(name)), desc.Value, throw)
+		return a._defineIdx(toIntStrict(int64(name)), desc.Value, throw)
 	}
 	return false
 }

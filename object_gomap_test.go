@@ -326,3 +326,21 @@ func TestGoMapUnicode(t *testing.T) {
 		t.Fatalf("Unexpected value: %v", res)
 	}
 }
+
+func TestGoMapDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", map[string]any{"1": 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.defineProperty(o, "a", {writable: true});
+	assert("a" in o, "new property");
+	assert.sameValue(o.a, null);
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
+}

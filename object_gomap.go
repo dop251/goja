@@ -95,8 +95,13 @@ func (o *objectGoMapSimple) defineOwnPropertyStr(name unistring.String, descr Pr
 	}
 
 	n := name.String()
-	if o.extensible || o._hasStr(n) {
-		o.data[n] = descr.Value.Export()
+	exists := o._hasStr(n)
+	if o.extensible || exists {
+		if descr.Value != nil {
+			o.data[n] = descr.Value.Export()
+		} else if !exists {
+			o.data[n] = nil
+		}
 		return true
 	}
 
