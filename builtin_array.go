@@ -367,6 +367,7 @@ func (r *Runtime) arrayproto_slice(call FunctionCall) Value {
 		start++
 		n++
 	}
+	a.self.setOwnStr("length", intToValue(n), true)
 	return a
 }
 

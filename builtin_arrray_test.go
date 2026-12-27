@@ -1082,6 +1082,21 @@ func TestArraySpliceChangedBySpecies(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArraySliceChangedBySpecies(t *testing.T) {
+	const SCRIPT = `
+	const a = [1, 2, 3, 4];
+	a.constructor = {[Symbol.species]: function() {
+		a.constructor = undefined;
+		a.splice(1);
+		return Object.setPrototypeOf([], null);
+	}};
+	const res = a.slice(2);
+	assert.sameValue(res.length, 2);
+	assert.sameValue(0 in res, false);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestArrayChangedWhileSorting(t *testing.T) {
 	const SCRIPT = `
 	let a = [3, 1, 2];
