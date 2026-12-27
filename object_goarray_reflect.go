@@ -174,6 +174,12 @@ func (o *objectGoArrayReflect) getOwnPropIdx(idx valueInt) Value {
 }
 
 func (o *objectGoArrayReflect) _putIdx(idx int, v Value, throw bool) bool {
+	if l := o.fieldsValue.Len(); idx >= l {
+		// a slice has been extended by now
+		o.val.runtime.typeErrorResult(throw, "Cannot set element %d of a Go array of length %d", idx, l)
+		return false
+	}
+
 	cached := o.valueCache.get(idx)
 	if cached != nil {
 		copyReflectValueWrapper(cached)
