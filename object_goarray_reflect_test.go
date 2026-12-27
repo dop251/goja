@@ -328,7 +328,7 @@ func TestGoSliceOfReferencesMove(t *testing.T) {
 		assert(compareArray(funcs.map(f => f()), [3, 2, 1]));
 		[items, durations, maps].forEach(a => a.reverse());
 		`, _undefined, t)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if want := 3 - i; items[i].X != want || durations[i] != time.Duration(want) || maps[i]["X"] != want {
 				t.Fatal(i, items[i].X, durations[i], maps[i]["X"])
 			}
