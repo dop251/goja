@@ -170,6 +170,47 @@ func TestArrayFrom(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArrayFromAsyncIteratorBeforeConstructor(t *testing.T) {
+	const SCRIPT = `
+		const calls = [];
+		function C() { calls.push("construct"); }
+		for (const key of [Symbol.iterator, Symbol.asyncIterator]) {
+			Array.fromAsync.call(C, {
+				[key]() {
+					calls.push("iterate");
+					return { next() { return { done: true }; } };
+				}
+			});
+		}
+		calls.join();
+	`
+	testScript(SCRIPT, asciiString("iterate,construct,iterate,construct"), t)
+}
+
+func TestArrayFromAsyncClose(t *testing.T) {
+	const SCRIPT = `
+		const mapperError = new Error("mapper");
+		let rejectClose, caught;
+		const iter = {
+			[Symbol.asyncIterator]() { return this; },
+			next() { return { value: 1, done: false }; },
+			return() { return new Promise((_, reject) => { rejectClose = reject; }); }
+		};
+		Array.fromAsync(iter, () => { throw mapperError; }).catch(e => { caught = e; });
+		undefined;
+	`
+	r := New()
+	r.testScript(SCRIPT, _undefined, t)
+	// The rejection must wait for return(), and its error must not replace the mapper error.
+	if !IsUndefined(r.Get("caught")) {
+		t.Fatal("rejected before return() settled")
+	}
+	r.testScript(`rejectClose(new Error("close"));`, _undefined, t)
+	if caught := r.Get("caught"); caught != r.Get("mapperError") {
+		t.Fatal(caught)
+	}
+}
+
 func TestArrayFromArrayLikeMaxLength(t *testing.T) {
 	const SCRIPT = `
 		class TestError extends Error {
