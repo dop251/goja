@@ -258,6 +258,20 @@ func (o *objectGoMapReflect) deleteIdx(idx valueInt, throw bool) bool {
 	return true
 }
 
+// sameGoMap returns true if both values refer to the same non-nil map. A nil map has no identity: two nil struct fields
+// become different maps as soon as something is assigned to them, so they are not the same. It is enough to check one
+// of the values for nil, because a nil and a non-nil map have different pointers.
+func sameGoMap(a, b reflect.Value) bool {
+	return a.Type() == b.Type() && !a.IsNil() && a.UnsafePointer() == b.UnsafePointer()
+}
+
+func (o *objectGoMapReflect) equal(other objectImpl) bool {
+	if other, ok := other.(*objectGoMapReflect); ok {
+		return o.fieldsValue == other.fieldsValue || sameGoMap(o.fieldsValue, other.fieldsValue)
+	}
+	return false
+}
+
 type gomapReflectPropIter struct {
 	o    *objectGoMapReflect
 	keys []reflect.Value

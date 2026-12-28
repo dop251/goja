@@ -164,7 +164,7 @@ func (o *objectGoMapSimple) exportType() reflect.Type {
 
 func (o *objectGoMapSimple) equal(other objectImpl) bool {
 	if other, ok := other.(*objectGoMapSimple); ok {
-		return o == other
+		return o == other || sameGoMap(reflect.ValueOf(o.data), reflect.ValueOf(other.data))
 	}
 	return false
 }

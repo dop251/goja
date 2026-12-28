@@ -327,6 +327,37 @@ func TestGoMapUnicode(t *testing.T) {
 	}
 }
 
+func TestGoMapEquality(t *testing.T) {
+	type S struct {
+		M, Nil1, Nil2 map[string]int
+	}
+	m := map[string]any{}
+	m["self"] = m
+	mr := map[string]int{"a": 1}
+	vm := New()
+	vm.Set("m", m)
+	vm.Set("o", map[string]any{
+		"m":    m,
+		"mr":   mr,
+		"copy": map[string]int{"a": 1},
+	})
+	vm.Set("a", []any{1, m, mr})
+	vm.Set("s", &S{M: mr})
+	vm.testScriptWithTestLib(`
+	assert(o.m === o.m, "map[string]any");
+	assert(o.m === m && m.self === m);
+	assert(o.mr === o.mr, "map[string]int");
+	assert(o.mr === s.M && s.M === s.M);
+	assert(o.mr !== o.copy);
+	assert(s.Nil1 === s.Nil1, "same nil field");
+	assert(s.Nil1 !== s.Nil2, "different nil fields");
+	assert(s.M !== s.Nil1 && s.Nil1 !== s.M, "nil and non-nil");
+	assert.sameValue(a.indexOf(o.m), 1);
+	assert.sameValue(a.indexOf(o.mr), 2);
+	assert.throws(TypeError, () => JSON.stringify(m), "circular structure");
+	`, _undefined, t)
+}
+
 func TestGoMapDefinePropertyWithoutValue(t *testing.T) {
 	vm := New()
 	vm.Set("o", map[string]any{"1": 42})
