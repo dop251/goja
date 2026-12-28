@@ -1698,3 +1698,20 @@ func TestNestedSliceAddr(t *testing.T) {
 		t.Fatal(d.Items)
 	}
 }
+
+func TestGoReflectDefinePropertyWithoutValue(t *testing.T) {
+	type S struct {
+		A int
+		B string
+	}
+	vm := New()
+	vm.Set("o", &S{A: 42, B: "b"})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "A", {enumerable: true});
+	assert.sameValue(o.A, 42);
+	Object.seal(o);
+	assert.sameValue(o.A, 42, "seal");
+	assert.sameValue(o.B, "b", "seal");
+	assert.throws(TypeError, () => Object.defineProperty(o, "C", {writable: true}));
+	`, _undefined, t)
+}

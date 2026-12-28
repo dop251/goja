@@ -2184,6 +2184,41 @@ func TestArgumentsVarNonSimpleParams(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArgumentsWithCapturedParams(t *testing.T) {
+	const SCRIPT = `
+	function closure(a, b = () => b) {
+		return arguments.length + ":" + Array.from(arguments, x => typeof x);
+	}
+	assert.sameValue(closure(), "0:");
+	assert.sameValue(closure(1), "1:number");
+	assert.sameValue(closure(1, undefined, "x"), "3:number,undefined,string");
+
+	function forwardRef(a = () => b, b = 2) {
+		return typeof arguments[0] + arguments.length + b + a();
+	}
+	assert.sameValue(forwardRef(), "undefined022");
+
+	function withEval(a, b = eval("a"), c) {
+		return Array.from(arguments).join() + "|" + b;
+	}
+	assert.sameValue(withEval(1), "1|1");
+	assert.sameValue(withEval(1, undefined, 3, 4), "1,,3,4|1");
+
+	function rest(a, b = () => arguments, ...others) {
+		a = 5;
+		return Array.from(b()).join() + "|" + others;
+	}
+	assert.sameValue(rest(1, undefined, 3, 4), "1,,3,4|3,4");
+
+	function strict(a, b = () => a) {
+		let local = "l";
+		return this.x + arguments[0] + b() + local;
+	}
+	assert.sameValue(strict.call({x: "t"}, 1), "t11l");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestArgumentsExtraToStash(t *testing.T) {
 	const SCRIPT = `
 	function F(x) {

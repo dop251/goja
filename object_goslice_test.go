@@ -296,3 +296,20 @@ func TestGoSliceExternalLenUpdate(t *testing.T) {
 		assert.sameValue(data.length, 3);
     `, _undefined, t)
 }
+
+func TestGoSliceDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", []any{0, 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.defineProperty(o, 2, {writable: true});
+	assert.sameValue(o.length, 3, "new property");
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
+}

@@ -28,6 +28,25 @@ func TestGoReflectArray(t *testing.T) {
 	}
 }
 
+func TestGoReflectArrayOutOfRange(t *testing.T) {
+	vm := New()
+	arr := [2]int{1, 2}
+	vm.Set("a", &arr)
+	vm.testScriptWithTestLib(`
+	a[2] = 3;
+	a["3"] = 3;
+	assert.sameValue(a[2], undefined);
+	assert.sameValue(Reflect.set(a, 2, 3), false);
+	assert.sameValue(Reflect.defineProperty(a, 2, {value: 3}), false);
+	assert.sameValue(Reflect.defineProperty(a, "2", {value: 3}), false);
+	assert.throws(TypeError, () => {"use strict"; a[2] = 3});
+	assert.throws(TypeError, () => Object.defineProperty(a, 2, {value: 3}));
+	assert.throws(TypeError, () => Array.prototype.push.call(a, 3));
+	assert.throws(TypeError, () => Array.prototype.unshift.call(a, 3));
+	assert.sameValue(a.length, 2);
+	`, _undefined, t)
+}
+
 func TestGoReflectArraySort(t *testing.T) {
 	vm := New()
 	vm.Set("a", [...]int{3, 1, 2})
@@ -411,5 +430,20 @@ func TestCopyOnChangeNested(t *testing.T) {
 	inner.X = 1;
 	s[2] = s[0];
 	check("replaced");
+	`, _undefined, t)
+}
+
+func TestGoReflectArrayDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", &[2]int{0, 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
 	`, _undefined, t)
 }
