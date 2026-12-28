@@ -132,7 +132,7 @@ func escapeInvalidUtf16(s String) string {
 		return string(a)
 	}
 	var sb strings.Builder
-	writeEscapedUtf16(&sb, u)
+	writeEscapedUnicode(&sb, u)
 	return sb.String()
 }
 
@@ -147,6 +147,10 @@ func writeEscapedUtf16(sb *strings.Builder, s String) {
 		sb.WriteString(string(a))
 		return
 	}
+	writeEscapedUnicode(sb, u)
+}
+
+func writeEscapedUnicode(sb *strings.Builder, u unicodeString) {
 	size := u.Length()
 	for _, c := range u[1:] {
 		if c >= utf8.RuneSelf {
