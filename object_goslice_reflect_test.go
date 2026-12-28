@@ -462,6 +462,19 @@ func TestGoSliceReflectSort(t *testing.T) {
 	t.Log(ret.Export())
 }
 
+func TestGoSliceReflectShrinkWhileSorting(t *testing.T) {
+	vm := New()
+	s := []int{4, 2, 3}
+	vm.Set("s", &s)
+	_, err := vm.RunString(`s.sort((x, y) => { s.length = 1; return x - y; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 || s[0] != 4 {
+		t.Fatalf("val: %v", s)
+	}
+}
+
 func TestGoSliceReflect111(t *testing.T) {
 	vm := New()
 	vm.Set("v", []int32{

@@ -364,5 +364,8 @@ func (o *objectGoSlice) sortGet(i int) Value {
 }
 
 func (o *objectGoSlice) swap(i int, j int) {
+	if max(i, j) >= len(*o.data) {
+		return
+	}
 	(*o.data)[i], (*o.data)[j] = (*o.data)[j], (*o.data)[i]
 }

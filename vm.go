@@ -5147,7 +5147,7 @@ func (n _new) exec(vm *vm) {
 	sp := vm.sp - int(n)
 	obj := vm.stack[sp-1]
 	ctor := vm.r.toConstructor(obj)
-	vm.stack[sp-1] = ctor(vm.stack[sp:vm.sp], nil)
+	vm.stack[sp-1] = ctor(vm.stack[sp:vm.sp:vm.sp], nil)
 	vm.sp = sp
 	vm.pc++
 }
@@ -5174,7 +5174,7 @@ func (s superCall) exec(vm *vm) {
 	}
 	sp := vm.sp - int(s)
 	newTarget := vm.r.toObject(vm.newTarget)
-	v := cls.createInstance(vm.stack[sp:vm.sp], newTarget)
+	v := cls.createInstance(vm.stack[sp:vm.sp:vm.sp], newTarget)
 	thisRef.set(v)
 	vm.sp = sp
 	cls._initFields(v)

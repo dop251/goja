@@ -1803,8 +1803,9 @@ Object wrapper it can have Symbol properties, but no string or index properties.
 
 func(FunctionCall) Value is treated as a native JavaScript function. This increases performance because there are no
 automatic argument and return value type conversions (which involves reflect). Attempting to use
-the function as a constructor will result in a TypeError. Note: implementations must not retain and use references
-to FunctionCall.Arguments after the function returns.
+the function as a constructor will result in a TypeError.
+Note: the Arguments slice is owned by the runtime. Implementations must not modify its elements and must not retain
+or use it after the function returns.
 
 func(FunctionCall, *Runtime) Value is treated as above, except the *Runtime is also passed as a parameter.
 
@@ -1842,6 +1843,8 @@ Then it can be used in JS as follows:
 When a native constructor is called directly (without the new operator) its behavior depends on
 this value: if it's an Object, it is passed through, otherwise a new one is created exactly as
 if it was called with the new operator. In either case call.NewTarget will be nil.
+Note: the Arguments slice is owned by the runtime. Implementations must not modify its elements and must not retain
+or use it after the function returns.
 
 func(ConstructorCall, *Runtime) *Object is treated as above, except the *Runtime is also passed as a parameter.
 
@@ -3224,14 +3227,24 @@ func nilSafe(v Value) Value {
 	return _undefined
 }
 
-// nilSafeArgs replaces nil values in args with undefined in place. These are
-// always argument slices, where nil has no meaning and is equivalent to
-// undefined.
+// nilSafeArgs returns a copy of args with nil values replaced by undefined,
+// if any are present. If there are no nil values, args is returned unchanged.
+// These are always argument slices, where nil has no meaning and is equivalent
+// to undefined. The input slice must not be modified in place because it may
+// alias an array's internal storage.
 func nilSafeArgs(args []Value) []Value {
+	var res []Value
 	for i, arg := range args {
 		if arg == nil {
-			args[i] = _undefined
+			if res == nil {
+				res = make([]Value, len(args))
+				copy(res, args)
+			}
+			res[i] = _undefined
 		}
+	}
+	if res != nil {
+		return res
 	}
 	return args
 }

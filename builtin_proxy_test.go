@@ -1642,3 +1642,61 @@ func TestNativeProxyHasAndGetIdx(t *testing.T) {
 	}
 	run("2,3", "HasIdx 0,HasIdx 1,HasIdx 2")
 }
+
+func TestProxyTrapArgumentsArrayIsCopy(t *testing.T) {
+	const SCRIPT = `
+	const original = [1, 2, 3];
+	const handler = {
+		apply(target, thisArg, args) {
+			assert(compareArray(args, [1, 2, 3]), "apply trap received args");
+			args[0] = 99;
+			args.length = 0;
+			return 42;
+		},
+		construct(target, args, newTarget) {
+			assert(compareArray(args, [1, 2, 3]), "construct trap received args");
+			args[0] = 99;
+			args.length = 0;
+			return {};
+		}
+	};
+	const p = new Proxy(function() {}, handler);
+	assert.sameValue(Function.prototype.apply.call(p, null, original), 42, "Function.prototype.apply");
+	assert(compareArray(original, [1, 2, 3]), "apply array unchanged");
+	assert.sameValue(Reflect.apply(p, null, original), 42, "Reflect.apply");
+	assert(compareArray(original, [1, 2, 3]), "Reflect.apply array unchanged");
+	Reflect.construct(p, original);
+	assert(compareArray(original, [1, 2, 3]), "Reflect.construct array unchanged");
+	Reflect.construct(p, original, function() {});
+	assert(compareArray(original, [1, 2, 3]), "Reflect.construct newTarget array unchanged");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestProxy_trap_keeps_arguments(t *testing.T) {
+	const SCRIPT = `
+	const kept = [];
+	const p = new Proxy(function() {}, {
+		apply(target, thisArg, args) { kept.push(args); },
+		construct(target, args) { kept.push(args); return {}; }
+	});
+	function useStack(depth, ...args) {
+		return depth > 0 ? useStack(depth - 1, 7, 8, 9) : args;
+	}
+	useStack(100);
+	p(1, 2);
+	new p(3, 4);
+	p.apply(null, [5, 6]);
+	useStack(100);
+	assert.sameValue(JSON.stringify(kept), "[[1,2],[3,4],[5,6]]");
+
+	const items = [{valueOf() { items.length = 0; return 1; }}, 2, 3];
+	assert.sameValue(new Proxy(Math.max, {}).apply(null, items), 3, "no trap");
+	const numbers = [1, 2, 3];
+	const handler = {get apply() { numbers.length = 0; }, get construct() { numbers.length = 0; }};
+	assert.sameValue(new Proxy(Math.max, handler).apply(null, numbers), 3, "apply getter");
+	numbers.push(1, 2, 3);
+	assert(compareArray(Reflect.construct(new Proxy(Array, handler), numbers), [1, 2, 3]), "construct getter");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

@@ -75,28 +75,34 @@ func (r *Runtime) functionproto_hasInstance(call FunctionCall) Value {
 	return valueFalse
 }
 
-func (r *Runtime) createListFromArrayLike(a Value) []Value {
+func (r *Runtime) createListFromArrayLike(a Value) ([]Value, *arrayObject) {
 	o := r.toObject(a)
 	if arr := r.checkStdArrayObj(o); arr != nil {
-		return arr.values
+		arr.copyOnChange = true
+		return arr.values[:len(arr.values):len(arr.values)], arr
 	}
 	l := toLength(o.self.getStr("length", nil))
 	res := make([]Value, 0, l)
 	for k := int64(0); k < l; k++ {
 		res = append(res, nilSafe(o.self.getIdx(valueInt(k), nil)))
 	}
-	return res
+	return res, nil
 }
 
 func (r *Runtime) functionproto_apply(call FunctionCall) Value {
 	var args []Value
-
+	f := r.toCallable(call.This)
 	argArray := call.Argument(1)
 	if !IsUndefined(argArray) && !IsNull(argArray) {
-		args = r.createListFromArrayLike(argArray)
+		var arr *arrayObject
+		args, arr = r.createListFromArrayLike(argArray)
+		if arr != nil {
+			defer func() {
+				arr.copyOnChange = false
+			}()
+		}
 	}
 
-	f := r.toCallable(call.This)
 	return f(FunctionCall{
 		This:      call.Argument(0),
 		Arguments: nilSafeArgs(args),

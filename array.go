@@ -76,11 +76,19 @@ type arrayObject struct {
 	propValueCount uint32
 	length         uint32
 	lenWritable    bool
+	copyOnChange   bool
 }
 
 func (a *arrayObject) init() {
 	a.baseObject.init()
 	a.lenWritable = true
+}
+
+func (a *arrayObject) ensureUnshared() {
+	if a.copyOnChange {
+		a.values = append(([]Value)(nil), a.values...)
+		a.copyOnChange = false
+	}
 }
 
 func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
@@ -105,12 +113,20 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 			ar := make([]Value, l)
 			copy(ar, a.values)
 			a.values = ar
+			a.copyOnChange = false
 		} else {
-			ar := a.values[l:len(a.values)]
-			for i := range ar {
-				ar[i] = nil
+			if a.copyOnChange {
+				ar := make([]Value, l)
+				copy(ar, a.values)
+				a.values = ar
+				a.copyOnChange = false
+			} else {
+				ar := a.values[l:len(a.values)]
+				for i := range ar {
+					ar[i] = nil
+				}
+				a.values = a.values[:l]
 			}
-			a.values = a.values[:l]
 		}
 	}
 	a.length, a.lenValue = l, nil
@@ -282,6 +298,7 @@ func (a *arrayObject) _setOwnIdx(idx uint32, val Value, throw bool) bool {
 			return true
 		}
 	}
+	a.ensureUnshared()
 	a.values[idx] = val
 	return true
 }
@@ -411,6 +428,7 @@ func (a *arrayObject) expand(idx uint32) bool {
 				newValues := make([]Value, tl, growCap(tl, len(a.values), cap(a.values)))
 				copy(newValues, a.values)
 				a.values = newValues
+				a.copyOnChange = false
 			}
 		}
 	}
@@ -467,6 +485,7 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 			}
 		}
 		if a.expand(idx) {
+			a.ensureUnshared()
 			a.values[idx] = prop
 			a.objCount++
 			if _, ok := prop.(*valueProperty); ok {
@@ -506,6 +525,7 @@ func (a *arrayObject) _deleteIdxProp(idx uint32, throw bool) bool {
 				}
 				a.propValueCount--
 			}
+			a.ensureUnshared()
 			a.values[idx] = nil
 			a.objCount--
 		}
@@ -566,7 +586,7 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 		return err
 	}
 
-	if (ir == nil || ir.nextRes != nil) && a.propValueCount == 0 && a.length == uint32(len(a.values)) && uint32(a.objCount) == a.length {
+	if (ir == nil || isStdArrayValuesIterator(ir, a.val)) && a.propValueCount == 0 && a.length == uint32(len(a.values)) && uint32(a.objCount) == a.length {
 		l := toIntStrict(int64(a.length))
 		if typ.Kind() == reflect.Array {
 			if dst.Len() != l {

@@ -530,7 +530,7 @@ func (a *sparseArrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.
 		return err
 	}
 
-	if (a.prototype == nil || !protoChainHasIdxProps(a.prototype)) && (ir == nil || ir.nextRes != nil) {
+	if (a.prototype == nil || !protoChainHasIdxProps(a.prototype)) && (ir == nil || isStdArrayValuesIterator(ir, a.val)) {
 		l := toIntStrict(int64(a.length))
 		if typ.Kind() == reflect.Array {
 			if dst.Len() != l {

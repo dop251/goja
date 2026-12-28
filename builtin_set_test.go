@@ -284,3 +284,41 @@ func TestSetMethodsSetLikeSize(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestSetFromArrayChangedByAdder(t *testing.T) {
+	const SCRIPT = `
+	const a = [1, 2, 3];
+	class S extends Set {
+		add(v) {
+			Object.defineProperty(a, 1, {get() { return "getter"; }, configurable: true});
+			a.length = 2;
+			return super.add(v);
+		}
+	}
+	[...new S(a)].join();
+	`
+	testScript(SCRIPT, asciiString("1,getter"), t)
+}
+
+func TestSetFromArrayWithOwnIteratorAndAdder(t *testing.T) {
+	const SCRIPT = `
+	const a = [1, 2];
+	a[Symbol.iterator] = () => [7, 8].values();
+	class S extends Set {
+		add(v) {
+			return super.add(v);
+		}
+	}
+	[...new S(a)].join();
+	`
+	testScript(SCRIPT, asciiString("7,8"), t)
+}
+
+func TestSetFromArrayWithOwnIterator(t *testing.T) {
+	const SCRIPT = `
+	const a = [1, 2];
+	a[Symbol.iterator] = () => [7, 8].values();
+	[...new Set(a)].join();
+	`
+	testScript(SCRIPT, asciiString("7,8"), t)
+}

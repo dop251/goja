@@ -794,7 +794,7 @@ func (f *nativeFuncObject) vmCall(vm *vm, n int) {
 		vm.prg = nil
 		vm.sb = vm.sp - n // so that [sb-1] points to the callee
 		ret := f.callFn(FunctionCall{
-			Arguments: vm.stack[vm.sp-n : vm.sp],
+			Arguments: vm.stack[vm.sp-n : vm.sp : vm.sp],
 			This:      vm.stack[vm.sp-n-2],
 		})
 		if ret == nil {
