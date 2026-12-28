@@ -18,7 +18,7 @@ import (
 const (
 	maxInt = 1 << 53
 
-	// maxBigIntBits is the largest BigInt size in bits, as in node. Only bigIntShift checks it.
+	// maxBigIntBits is the largest BigInt size in bits, as in node. It is checked by <<, >>, * and **.
 	maxBigIntBits = 1 << 30
 
 	tryPanicMarker = -2
@@ -1541,7 +1541,7 @@ func (_mul) exec(vm *vm) {
 		}
 	case *valueBigInt:
 		if right, ok := right.(*valueBigInt); ok {
-			result = (*valueBigInt)(new(big.Int).Mul((*big.Int)(left), (*big.Int)(right)))
+			result = (*valueBigInt)(bigIntMul((*big.Int)(left), (*big.Int)(right)))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -1573,7 +1573,7 @@ func (_exp) exec(vm *vm) {
 			if (*big.Int)(y).Cmp(big0) < 0 {
 				panic(vm.r.newError(vm.r.getRangeError(), "exponent must be positive"))
 			}
-			result = (*valueBigInt)(new(big.Int).Exp((*big.Int)(x), (*big.Int)(y), nil))
+			result = (*valueBigInt)(bigIntExp((*big.Int)(x), (*big.Int)(y)))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -1912,6 +1912,37 @@ func bigIntShift(x, n *big.Int) *big.Int {
 		return new(big.Int).Rsh(x, uint(k.Uint64()))
 	}
 	return new(big.Int).Lsh(x, uint(k.Uint64()))
+}
+
+// checkBigIntBits panics with a RangeError if n is more than maxBigIntBits.
+func checkBigIntBits(n int64) {
+	if n > maxBigIntBits {
+		panic(rangeError("Maximum BigInt size exceeded"))
+	}
+}
+
+// bigIntMul returns x * y. It panics with a RangeError if the result has more
+// than maxBigIntBits bits.
+func bigIntMul(x, y *big.Int) *big.Int {
+	// Unless it is 0, the result has at least this many bits, and at most one more.
+	checkBigIntBits(int64(x.BitLen()) + int64(y.BitLen()) - 1)
+	res := new(big.Int).Mul(x, y)
+	checkBigIntBits(int64(res.BitLen()))
+	return res
+}
+
+// bigIntExp returns x ** y for a non-negative y. It panics with a RangeError if
+// the result has more than maxBigIntBits bits.
+func bigIntExp(x, y *big.Int) *big.Int {
+	if n := int64(x.BitLen()) - 1; n > 0 {
+		// The result has at least n*y+1 bits, so don't even start if that is too many.
+		if !y.IsInt64() || y.Int64() > (maxBigIntBits-1)/n {
+			panic(rangeError("Maximum BigInt size exceeded"))
+		}
+	}
+	res := new(big.Int).Exp(x, y, nil)
+	checkBigIntBits(int64(res.BitLen()))
+	return res
 }
 
 type _sal struct{}

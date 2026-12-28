@@ -102,6 +102,13 @@ try {
 } catch (e) {
 	assert.sameValue(e.message, "Maximum BigInt size exceeded", "lsh 2^30 message");
 }
+assert.throws(RangeError, () => { 3n ** 2n ** 70n; }, "exp 2^70");
+assert.throws(RangeError, () => { (-3n) ** 2n ** 30n; }, "exp 2^30");
+assert.throws(RangeError, () => { 2n ** 2n ** 30n; }, "2 ** 2^30");
+assert.sameValue(0n ** 2n ** 70n, 0n, "0 ** 2^70");
+assert.sameValue(1n ** 2n ** 70n, 1n, "1 ** 2^70");
+assert.sameValue((-1n) ** (2n ** 70n + 1n), -1n, "-1 ** (2^70+1)");
+assert.throws(RangeError, () => { (1n << 2n ** 29n) * (1n << 2n ** 29n); }, "mul past 2^30 bits");
 assert.sameValue(2n ** 64n == false, false, "2^64 == false");
 assert.sameValue(2n ** 64n + 1n == true, false, "2^64+1 == true");
 assert.sameValue(-1n == true, false, "-1 == true");
