@@ -1250,7 +1250,7 @@ func (a *typedArrayObject) setOwnStr(p unistring.String, v Value, throw bool) bo
 		return true
 	}
 	if idx == 0 {
-		toNumeric(v) // make sure it throws
+		a._putIdx(-1, v) // only converts the value, make sure it throws
 		return true
 	}
 	return a.baseObject.setOwnStr(p, v, throw)
