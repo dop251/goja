@@ -1378,3 +1378,20 @@ func TestTypedArraySetDoesNotWriteTransferredBuffer(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestTypedArraySetInvalidKeyConvertsValue(t *testing.T) {
+	const SCRIPT = `
+	const keys = [-1, 2, "-0", 1.5, NaN, Infinity, 1e300];
+	for (const key of keys) {
+		const numbers = new Uint8Array(2), bigints = new BigInt64Array(2);
+		assert.throws(TypeError, () => { numbers[key] = 1n; }, "BigInt to Uint8Array, " + key);
+		assert.throws(TypeError, () => { bigints[key] = 1; }, "Number to BigInt64Array, " + key);
+		assert.throws(SyntaxError, () => { bigints[key] = "x"; }, "String to BigInt64Array, " + key);
+		numbers[key] = "1";
+		bigints[key] = "1";
+		assert.sameValue(Object.keys(numbers).length, 2);
+		assert.sameValue(Object.keys(bigints).length, 2);
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
