@@ -319,3 +319,29 @@ func TestSparseArrayExportToSliceInheritedHoles(t *testing.T) {
 		t.Fatalf("2: %q", exp[2])
 	}
 }
+
+func TestSparseArrayDeleteNonConfigurable(t *testing.T) {
+	const SCRIPT = `
+	"use strict";
+	var a = [];
+	// The error message must not contain all of the elements, or this never ends.
+	Object.defineProperty(a, 4294967294, {value: 1});
+	a.toString = function() {
+		throw new Error("toString() must not be called");
+	};
+	assert.throws(TypeError, function() {
+		delete a[4294967294];
+	});
+	assert.throws(TypeError, function() {
+		a.pop();
+	});
+
+	var b = [1];
+	Object.defineProperty(b, 0, {value: 1, configurable: false});
+	b.toString = a.toString;
+	assert.throws(TypeError, function() {
+		delete b[0];
+	});
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

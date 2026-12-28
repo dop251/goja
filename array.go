@@ -501,7 +501,7 @@ func (a *arrayObject) _deleteIdxProp(idx uint32, throw bool) bool {
 		if v := a.values[idx]; v != nil {
 			if p, ok := v.(*valueProperty); ok {
 				if !p.configurable {
-					a.val.runtime.typeErrorResult(throw, "Cannot delete property '%d' of %s", idx, a.val.toString())
+					a.val.runtime.typeErrorResult(throw, "Cannot delete property '%d' of %s", idx, a.val.runtime.objectproto_toString(FunctionCall{This: a.val}))
 					return false
 				}
 				a.propValueCount--
@@ -583,6 +583,8 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 			val := a.values[i]
 			if p, ok := val.(*valueProperty); ok {
 				val = p.get(a.val)
+			} else if val == nil {
+				val = nilSafe(a.getIdx(valueInt(i), nil))
 			}
 			err := r.toReflectValue(val, dst.Index(i), ctx)
 			if err != nil {

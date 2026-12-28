@@ -430,6 +430,60 @@ func ExampleRuntime_ExportTo_arrayLikeToSlice() {
 	// Output: [1 2 3]
 }
 
+func TestExportToSliceWithHoles(t *testing.T) {
+	vm := New()
+	for _, script := range []string{
+		"[, 1].map(x => x)",
+		"[, 1]",
+	} {
+		v, err := vm.RunString(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ints []int
+		if err := vm.ExportTo(v, &ints); err != nil {
+			t.Fatal(script, err)
+		}
+		if !reflect.DeepEqual(ints, []int{0, 1}) {
+			t.Fatal(script, ints)
+		}
+		var values []Value
+		if err := vm.ExportTo(v, &values); err != nil {
+			t.Fatal(script, err)
+		}
+		if len(values) != 2 || values[0] != _undefined || !values[1].StrictEquals(intToValue(1)) {
+			t.Fatal(script, values)
+		}
+	}
+}
+
+func TestExportArgumentsObject(t *testing.T) {
+	vm := New()
+	v, err := vm.RunString("(function() {return arguments})(1, 'a')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ := v.ExportType(); typ != reflect.TypeOf(v.Export()) {
+		t.Fatalf("Unexpected export type: %v", typ)
+	}
+	var m map[string]interface{}
+	if err := vm.ExportTo(v, &m); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m, map[string]interface{}{"0": int64(1), "1": "a"}) {
+		t.Fatal(m)
+	}
+	var a []interface{}
+	if err := vm.ExportTo(v, &a); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(a, []interface{}{int64(1), "a"}) {
+		t.Fatal(a)
+	}
+	vm.Set("f", func(m map[string]interface{}) int { return len(m) })
+	vm.testScript("(function() {return f(arguments)})(1, 2, 3)", intToValue(3), t)
+}
+
 func TestExportArrayToArrayMismatchedLengths(t *testing.T) {
 	vm := New()
 	a := vm.NewArray(1, 2)
