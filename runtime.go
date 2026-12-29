@@ -3278,14 +3278,17 @@ func nilSafeArgs(args []Value) []Value {
 }
 
 func isArray(object *Object) bool {
-	self := object.self
-	if proxy, ok := self.(*proxyObject); ok {
+	for {
+		proxy, ok := object.self.(*proxyObject)
+		if !ok {
+			break
+		}
 		if proxy.target == nil {
 			panic(typeError("Cannot perform 'IsArray' on a proxy that has been revoked"))
 		}
-		return isArray(proxy.target)
+		object = proxy.target
 	}
-	switch self.className() {
+	switch object.self.className() {
 	case classArray:
 		return true
 	default:

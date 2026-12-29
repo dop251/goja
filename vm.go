@@ -1078,12 +1078,14 @@ func (vm *vm) pushCtx() {
 }
 
 // enterNative counts a call to a native function made from native code against the call stack limit, throwing a
-// RangeError when it is exceeded. Each call must be paired with a deferred leaveNative().
-func (vm *vm) enterNative() {
+// RangeError when it is exceeded. Each call must be paired with a deferred leaveNative(), and returning vm allows doing
+// both in one statement: defer vm.enterNative().leaveNative()
+func (vm *vm) enterNative() *vm {
 	if len(vm.callStack)+vm.nativeCallDepth > vm.maxCallStackSize {
 		panic(rangeError("Maximum call stack size exceeded"))
 	}
 	vm.nativeCallDepth++
+	return vm
 }
 
 func (vm *vm) leaveNative() {
