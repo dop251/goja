@@ -3756,7 +3756,8 @@ func (n loadDynamicCallee) exec(vm *vm) {
 	if val == nil {
 		val = vm.getGlobalBinding(name)
 		if val == nil {
-			val = valueUnresolved{r: vm.r, ref: name}
+			vm.throw(vm.r.newReferenceError(name))
+			return
 		}
 	}
 	if callee != nil {
