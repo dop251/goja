@@ -1395,3 +1395,28 @@ func TestTypedArraySetInvalidKeyConvertsValue(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestDetachedTypedArrayOwnKeys(t *testing.T) {
+	vm := New()
+	v, err := vm.RunString(`
+		const view = new Uint8Array(4).subarray(1);
+		const sym = Symbol();
+		view.extra = 1;
+		Object.defineProperty(view, "hidden", {value: 2});
+		view[sym] = 3;
+		view.buffer.transfer();
+		const keys = Reflect.ownKeys(view);
+		if (Object.keys(view).join() !== "extra" ||
+			Object.getOwnPropertyNames(view).join() !== "extra,hidden" ||
+			keys.length !== 3 || keys[0] !== "extra" || keys[1] !== "hidden" || keys[2] !== sym) {
+			throw new Error("Unexpected keys: " + Object.getOwnPropertyNames(view));
+		}
+		view;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := v.ToObject(vm).GetOwnPropertyNames(); !reflect.DeepEqual(names, []string{"extra", "hidden"}) {
+		t.Fatalf("Unexpected own property names: %v", names)
+	}
+}
