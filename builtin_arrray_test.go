@@ -1294,3 +1294,22 @@ func TestArrayFromCustomIterator(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestArrayFlatMaxCallStackSize(t *testing.T) {
+	vm := New()
+	vm.SetMaxCallStackSize(100)
+	vm.testScriptWithTestLib(`
+	const cyclic = [];
+	cyclic[0] = cyclic;
+	assert.throws(RangeError, () => cyclic.flat(Infinity));
+	assert.sameValue(cyclic.flat(50)[0], cyclic);
+
+	function nested(levels) {
+		let a = [1];
+		for (let i = 0; i < levels; i++) a = [a];
+		return a;
+	}
+	assert.throws(RangeError, () => nested(200).flat(Infinity));
+	assert(compareArray(nested(90).flat(Infinity), [1]));
+	`, _undefined, t)
+}

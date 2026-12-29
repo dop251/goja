@@ -1227,11 +1227,11 @@ func (r *Runtime) arrayproto_flat(call FunctionCall) Value {
 		depthNum = arg.ToInteger()
 	}
 	a := arraySpeciesCreate(o, 0)
-	r.flattenIntoArray(a, o, l, 0, depthNum, nil, nil)
+	r.flattenIntoArray(a, o, l, 0, depthNum, 0, nil, nil)
 	return a
 }
 
-func (r *Runtime) flattenIntoArray(target, source *Object, sourceLen, start, depth int64, mapperFunction func(FunctionCall) Value, thisArg Value) int64 {
+func (r *Runtime) flattenIntoArray(target, source *Object, sourceLen, start, depth int64, level int, mapperFunction func(FunctionCall) Value, thisArg Value) int64 {
 	targetIndex, sourceIndex := start, int64(0)
 	for sourceIndex < sourceLen {
 		p := intToValue(sourceIndex)
@@ -1250,8 +1250,12 @@ func (r *Runtime) flattenIntoArray(target, source *Object, sourceLen, start, dep
 				}
 			}
 			if elementArray != nil {
+				// Nested arrays recurse in Go without pushing a context onto vm.callStack.
+				if vm := r.vm; len(vm.callStack)+level > vm.maxCallStackSize {
+					panic(rangeError("Maximum call stack size exceeded"))
+				}
 				elementLen := toLength(elementArray.self.getStr("length", nil))
-				targetIndex = r.flattenIntoArray(target, elementArray, elementLen, targetIndex, depth-1, nil, nil)
+				targetIndex = r.flattenIntoArray(target, elementArray, elementLen, targetIndex, depth-1, level+1, nil, nil)
 			} else {
 				if targetIndex >= maxInt-1 {
 					panic(r.NewTypeError("Invalid array length"))
@@ -1274,7 +1278,7 @@ func (r *Runtime) arrayproto_flatMap(call FunctionCall) Value {
 		thisArg = call.Argument(1)
 	}
 	a := arraySpeciesCreate(o, 0)
-	r.flattenIntoArray(a, o, l, 0, 1, callbackFn, thisArg)
+	r.flattenIntoArray(a, o, l, 0, 1, 0, callbackFn, thisArg)
 	return a
 }
 
