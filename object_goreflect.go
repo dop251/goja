@@ -73,6 +73,9 @@ type reflectFieldInfo struct {
 type reflectFieldsInfo struct {
 	Fields map[string]reflectFieldInfo
 	Names  []string
+
+	// Set if there are fields promoted through an embedded pointer. These do not exist while the pointer is nil.
+	hasEmbeddedPtr bool
 }
 
 type reflectMethodsInfo struct {
@@ -209,11 +212,18 @@ func (o *objectGoReflect) getStr(name unistring.String, receiver Value) Value {
 func (o *objectGoReflect) _getField(jsName string) reflect.Value {
 	if o.fieldsInfo != nil {
 		if info, exists := o.fieldsInfo.Fields[jsName]; exists {
-			return o.fieldsValue.FieldByIndex(info.Index)
+			// The error means the field belongs to a nil embedded pointer, the returned Value is invalid in this case.
+			v, _ := o.fieldsValue.FieldByIndexErr(info.Index)
+			return v
 		}
 	}
 
 	return reflect.Value{}
+}
+
+// fieldMissing returns true if the field belongs to an embedded pointer which is currently nil.
+func (o *objectGoReflect) fieldMissing(jsName string) bool {
+	return o.fieldsInfo.hasEmbeddedPtr && !o._getField(jsName).IsValid()
 }
 
 func (o *objectGoReflect) _getMethod(jsName string) reflect.Value {
@@ -253,6 +263,9 @@ func (o *objectGoReflect) elemToValue(ev reflect.Value) (Value, reflectValueWrap
 
 func (o *objectGoReflect) _getFieldValue(name string) Value {
 	if v := o.valueCache[name]; v != nil {
+		if o.fieldMissing(name) {
+			return nil
+		}
 		return v.esValue()
 	}
 	if v := o._getField(name); v.IsValid() {
@@ -466,9 +479,12 @@ type goreflectPropIter struct {
 
 func (i *goreflectPropIter) nextField() (propIterItem, iterNextFunc) {
 	names := i.o.fieldsInfo.Names
-	if i.idx < len(names) {
+	for i.idx < len(names) {
 		name := names[i.idx]
 		i.idx++
+		if i.o.fieldMissing(name) {
+			continue
+		}
 		return propIterItem{name: newStringValue(name), enumerable: _ENUM_TRUE}, i.nextField
 	}
 
@@ -502,6 +518,9 @@ func (o *objectGoReflect) stringKeys(_ bool, accum []Value) []Value {
 	// all own keys are enumerable
 	if o.fieldsInfo != nil {
 		for _, name := range o.fieldsInfo.Names {
+			if o.fieldMissing(name) {
+				continue
+			}
 			accum = append(accum, newStringValue(name))
 		}
 	}
@@ -590,6 +609,9 @@ func (r *Runtime) buildFieldInfo(t reflect.Type, index []int, info *reflectField
 					typ = typ.Elem()
 				}
 				if typ.Kind() == reflect.Struct {
+					if field.Type.Kind() == reflect.Ptr {
+						info.hasEmbeddedPtr = true
+					}
 					r.buildFieldInfo(typ, idx, info)
 				}
 			}
