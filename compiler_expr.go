@@ -1459,11 +1459,14 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 				}
 				if firstForwardRef == -1 {
 					s.bindings[i].emitGetAt(markGet)
+					s.bindings[i].emitInitP()
+					e.c.p.code[mark] = jdefP(len(e.c.p.code) - mark)
 				} else {
+					// The binding is separate from the argument, so it has to be initialised in any case.
 					e.c.p.code[markGet] = loadStackLex(-i - 1)
+					e.c.p.code[mark] = jdef(len(e.c.p.code) - mark)
+					s.bindings[i].emitInitP()
 				}
-				s.bindings[i].emitInitP()
-				e.c.p.code[mark] = jdefP(len(e.c.p.code) - mark)
 			} else {
 				if firstForwardRef == -1 && s.bindings[i].useCount() > 0 {
 					firstForwardRef = i
@@ -1580,7 +1583,12 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 			}
 			pos := preambleLen - 2
 			delta += 2
-			if s.strict || hasPatterns || hasInits {
+			if firstForwardRef != -1 {
+				// The arguments remain on the stack until the function body, so there is
+				// no room for the binding there.
+				b.inStash = true
+				code[pos] = createArgsUnmappedStack
+			} else if s.strict || hasPatterns || hasInits {
 				code[pos] = createArgsUnmapped(paramsCount)
 			} else {
 				code[pos] = createArgsMapped(paramsCount)

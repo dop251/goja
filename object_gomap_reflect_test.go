@@ -427,3 +427,28 @@ func TestGoMapReflectNil(t *testing.T) {
 	})
 
 }
+
+func TestGoMapReflectDefinePropertyWithoutValue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"string keys", map[string]int{"1": 42}},
+		{"int keys", map[int]int{1: 42}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := New()
+			vm.Set("o", tc.value)
+			vm.testScriptWithTestLib(`
+			Object.defineProperty(o, "1", {enumerable: true});
+			assert.sameValue(o[1], 42, "string key");
+			Object.defineProperty(o, 1, {writable: true});
+			assert.sameValue(o[1], 42, "integer key");
+			assert(Reflect.defineProperty(o, 1, {}));
+			assert.sameValue(o[1], 42, "empty descriptor");
+			Object.seal(o);
+			assert.sameValue(o[1], 42, "seal");
+			`, _undefined, t)
+		})
+	}
+}

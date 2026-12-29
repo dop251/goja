@@ -99,3 +99,20 @@ func TestWeakSetGetAdderGetIteratorOrder(t *testing.T) {
 	`
 	testScript(SCRIPT, valueTrue, t)
 }
+
+func TestWeakSetFromArrayChangedByAdder(t *testing.T) {
+	const SCRIPT = `
+	const a = [{}, {}, {}];
+	let count = 0;
+	class S extends WeakSet {
+		add(v) {
+			count++;
+			a.length = 2;
+			return super.add(v);
+		}
+	}
+	new S(a);
+	count;
+	`
+	testScript(SCRIPT, intToValue(2), t)
+}

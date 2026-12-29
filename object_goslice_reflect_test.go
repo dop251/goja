@@ -462,6 +462,19 @@ func TestGoSliceReflectSort(t *testing.T) {
 	t.Log(ret.Export())
 }
 
+func TestGoSliceReflectShrinkWhileSorting(t *testing.T) {
+	vm := New()
+	s := []int{4, 2, 3}
+	vm.Set("s", &s)
+	_, err := vm.RunString(`s.sort((x, y) => { s.length = 1; return x - y; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 || s[0] != 4 {
+		t.Fatalf("val: %v", s)
+	}
+}
+
 func TestGoSliceReflect111(t *testing.T) {
 	vm := New()
 	vm.Set("v", []int32{
@@ -540,4 +553,19 @@ func BenchmarkGoSliceReflectSet(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		a.Set("0", v)
 	}
+}
+
+func TestGoSliceReflectDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", []int{0, 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
 }

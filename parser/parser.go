@@ -114,12 +114,6 @@ type _parser struct {
 	// as arrow function parameters.
 	callRestComma map[*ast.CallExpression]file.Idx
 
-	// Errors that are only errors if the enclosing parenthesized list turns out
-	// to be an arrow function parameter list (await/yield expressions in formal
-	// parameters).
-	funcParamErrors     *funcParamErrorScope
-	inGenuineFuncParams bool
-
 	depth int
 
 	recover struct {

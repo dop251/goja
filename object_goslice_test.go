@@ -259,6 +259,19 @@ func TestGoSliceSort(t *testing.T) {
 	}
 }
 
+func TestGoSliceShrinkWhileSorting(t *testing.T) {
+	vm := New()
+	s := []interface{}{4, 2, 3}
+	vm.Set("s", &s)
+	_, err := vm.RunString(`s.sort((x, y) => { s.length = 1; return x - y; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s) != 1 || s[0] != 4 {
+		t.Fatalf("val: %v", s)
+	}
+}
+
 func TestGoSliceToString(t *testing.T) {
 	vm := New()
 	s := []interface{}{4, 2, 3}
@@ -295,4 +308,21 @@ func TestGoSliceExternalLenUpdate(t *testing.T) {
         append(data, 2);
 		assert.sameValue(data.length, 3);
     `, _undefined, t)
+}
+
+func TestGoSliceDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", []any{0, 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.defineProperty(o, 2, {writable: true});
+	assert.sameValue(o.length, 3, "new property");
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
 }

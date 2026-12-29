@@ -2675,7 +2675,7 @@ func (g getProp) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, v))
 		return
 	}
 	vm.stack[vm.sp-1] = nilSafe(obj.self.getStr(unistring.String(g), v))
@@ -2690,7 +2690,7 @@ func (g getPropRecv) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, v))
 		return
 	}
 	vm.stack[vm.sp-2] = nilSafe(obj.self.getStr(unistring.String(g), recv))
@@ -2705,7 +2705,7 @@ func (g getPropRecvCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", g))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", g, v))
 		return
 	}
 
@@ -2726,7 +2726,7 @@ func (g getPropCallee) exec(vm *vm) {
 	obj := vm.r.baseObject(v)
 	n := unistring.String(g)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined or null", n))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", n, v))
 		return
 	}
 	prop := obj.self.getStr(n, v)
@@ -2746,7 +2746,7 @@ func (_getElem) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], v))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-1])
@@ -2766,7 +2766,7 @@ func (_getElemRecv) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-2]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-2], v))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-2])
@@ -2789,7 +2789,7 @@ func (_getElemKeepKey) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], v))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-1])
@@ -2809,7 +2809,7 @@ func (_getElemRecvKeepKey) exec(vm *vm) {
 	v := vm.stack[vm.sp-1]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-2]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-2], v))
 		return
 	}
 	propName := toPropertyKey(vm.stack[vm.sp-2])
@@ -2827,7 +2827,7 @@ func (_getKey) exec(vm *vm) {
 	obj := vm.r.baseObject(v)
 	propName := vm.stack[vm.sp-1]
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", propName.String()))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", propName.String(), v))
 		return
 	}
 
@@ -2845,7 +2845,7 @@ func (_getElemCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], v))
 		return
 	}
 
@@ -2868,7 +2868,7 @@ func (_getElemRecvCallee) exec(vm *vm) {
 	v := vm.stack[vm.sp-2]
 	obj := vm.r.baseObject(v)
 	if obj == nil {
-		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of undefined", vm.stack[vm.sp-1]))
+		vm.throw(vm.r.NewTypeError("Cannot read property '%s' of %s", vm.stack[vm.sp-1], v))
 		return
 	}
 
@@ -3951,6 +3951,29 @@ func (e *enterCatchBlock) exec(vm *vm) {
 	vm.pc++
 }
 
+// discriminant is at sp-1, if stack variables exist in the block, move the discriminant past the variables
+type enterSwitchBlock struct {
+	enterBlock
+}
+
+func (e *enterSwitchBlock) exec(vm *vm) {
+	if e.stashSize > 0 {
+		vm.newStash()
+		vm.stash.values = make([]Value, e.stashSize)
+		if len(e.names) > 0 {
+			vm.stash.names = e.names
+		}
+	}
+	ss := int(e.stackSize)
+	if ss > 0 {
+		vm.stack.expand(vm.sp + ss - 1)
+		vm.stack[vm.sp+ss-1] = vm.stack[vm.sp-1]
+		clear(vm.stack[vm.sp-1 : vm.sp+ss-1])
+		vm.sp += ss
+	}
+	vm.pc++
+}
+
 type leaveBlock struct {
 	stackSize uint32
 	popStash  bool
@@ -4715,6 +4738,18 @@ func (j jcoalescP) exec(vm *vm) {
 	}
 }
 
+type jswitchCase int32
+
+func (j jswitchCase) exec(vm *vm) {
+	if vm.stack[vm.sp-2].StrictEquals(vm.stack[vm.sp-1]) {
+		vm.sp -= 2
+		vm.pc += int(j)
+	} else {
+		vm.sp--
+		vm.pc++
+	}
+}
+
 type _not struct{}
 
 var not _not
@@ -5112,7 +5147,7 @@ func (n _new) exec(vm *vm) {
 	sp := vm.sp - int(n)
 	obj := vm.stack[sp-1]
 	ctor := vm.r.toConstructor(obj)
-	vm.stack[sp-1] = ctor(vm.stack[sp:vm.sp], nil)
+	vm.stack[sp-1] = ctor(vm.stack[sp:vm.sp:vm.sp], nil)
 	vm.sp = sp
 	vm.pc++
 }
@@ -5139,7 +5174,7 @@ func (s superCall) exec(vm *vm) {
 	}
 	sp := vm.sp - int(s)
 	newTarget := vm.r.toObject(vm.newTarget)
-	v := cls.createInstance(vm.stack[sp:vm.sp], newTarget)
+	v := cls.createInstance(vm.stack[sp:vm.sp:vm.sp], newTarget)
 	thisRef.set(v)
 	vm.sp = sp
 	cls._initFields(v)
@@ -5240,18 +5275,31 @@ func (formalArgs createArgsMapped) exec(vm *vm) {
 type createArgsUnmapped uint32
 
 func (formalArgs createArgsUnmapped) exec(vm *vm) {
-	args := vm.r.newBaseObject(vm.r.global.ObjectPrototype, "Arguments")
-	i := 0
 	c := int(formalArgs)
 	if vm.args < c {
 		c = vm.args
 	}
-	for _, v := range vm.stash.values[:c] {
+	vm.createArgsUnmapped(vm.stash.values[:c], vm.stash.extraArgs)
+}
+
+type _createArgsUnmappedStack struct{}
+
+// Used with enterFunc1, which does not copy all the arguments into the stash, but keeps them on the stack.
+var createArgsUnmappedStack _createArgsUnmappedStack
+
+func (_createArgsUnmappedStack) exec(vm *vm) {
+	vm.createArgsUnmapped(vm.stack[vm.sb+1:vm.sb+1+vm.args], nil)
+}
+
+func (vm *vm) createArgsUnmapped(values, extraValues []Value) {
+	args := vm.r.newBaseObject(vm.r.global.ObjectPrototype, "Arguments")
+	i := 0
+	for _, v := range values {
 		args._put(unistring.String(strconv.Itoa(i)), v)
 		i++
 	}
 
-	for _, v := range vm.stash.extraArgs {
+	for _, v := range extraValues {
 		args._put(unistring.String(strconv.Itoa(i)), v)
 		i++
 	}

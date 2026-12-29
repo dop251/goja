@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -386,6 +387,66 @@ func TestDateExport(t *testing.T) {
 	} else {
 		t.Fatalf("Invalid export type: %T", exp)
 	}
+}
+
+func TestInvalidDateExportTo(t *testing.T) {
+	vm := New()
+	v, err := vm.RunString(`new Date(NaN)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type customTime time.Time
+	type S struct {
+		Field time.Time
+	}
+	obj := vm.NewObject()
+	if err = obj.Set("Field", v); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		value  Value
+		target any
+	}{
+		{v, new(time.Time)},
+		{v, new(*time.Time)},
+		{v, new(customTime)},
+		{vm.NewArray(v), new([]time.Time)},
+		{obj, new(map[string]time.Time)},
+		{obj, new(S)},
+	} {
+		if err := vm.ExportTo(tc.value, tc.target); err == nil {
+			t.Errorf("%T: expected an error", tc.target)
+		}
+	}
+
+	var i any = 1
+	if err = vm.ExportTo(v, &i); err != nil {
+		t.Fatal(err)
+	}
+	if i != nil {
+		t.Fatalf("Unexpected value: %v", i)
+	}
+	var s fmt.Stringer = time.Now()
+	if err = vm.ExportTo(v, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s != nil {
+		t.Fatalf("Unexpected value: %v", s)
+	}
+}
+
+func TestInvalidDateAsGoFuncArg(t *testing.T) {
+	vm := New()
+	vm.Set("f", func(arg time.Time) {})
+	vm.Set("fPtr", func(*time.Time) {})
+	vm.Set("isNil", func(v any) bool { return v == nil })
+	vm.testScriptWithTestLib(`
+	assert.throws(TypeError, function() { f(new Date(NaN)); });
+	assert.throws(TypeError, function() { fPtr(new Date(NaN)); });
+	assert(isNil(new Date(NaN)));
+	`, _undefined, t)
 }
 
 func TestDateToJSON(t *testing.T) {

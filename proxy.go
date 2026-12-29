@@ -3,6 +3,7 @@ package goja
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/dop251/goja/unistring"
 )
@@ -293,11 +294,11 @@ func (h *jsProxyHandler) ownKeys(target *Object) (*Object, bool) {
 }
 
 func (h *jsProxyHandler) apply(target *Object, this Value, args []Value) (Value, bool) {
-	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(args))
+	return h.proxyCall(proxy_trap_apply, target, this, h.handler.runtime.newArrayValues(slices.Clone(args)))
 }
 
 func (h *jsProxyHandler) construct(target *Object, args []Value, newTarget *Object) (Value, bool) {
-	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(args), newTarget)
+	return h.proxyCall(proxy_trap_construct, target, h.handler.runtime.newArrayValues(slices.Clone(args)), newTarget)
 }
 
 type proxyObject struct {
@@ -930,7 +931,7 @@ func (p *proxyObject) vmCall(vm *vm, n int) {
 	vm.pushCtx()
 	vm.prg = nil
 	vm.sb = vm.sp - n // so that [sb-1] points to the callee
-	ret := p.apply(FunctionCall{This: vm.stack[vm.sp-n-2], Arguments: vm.stack[vm.sp-n : vm.sp]})
+	ret := p.apply(FunctionCall{This: vm.stack[vm.sp-n-2], Arguments: vm.stack[vm.sp-n : vm.sp : vm.sp]})
 	if ret == nil {
 		ret = _undefined
 	}

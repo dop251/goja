@@ -351,10 +351,14 @@ type ProxyTrapConfig struct {
 	// A trap for Object.getOwnPropertyNames, Object.getOwnPropertySymbols, Object.keys, Reflect.ownKeys
 	OwnKeys func(target *Object) (object *Object)
 
-	// A trap for a function call, Function.prototype.apply, Function.prototype.call, Reflect.apply
+	// A trap for a function call, Function.prototype.apply, Function.prototype.call, Reflect.apply.
+	// The argumentsList slice is owned by the runtime and is only valid for the duration of the
+	// call. The trap must not modify it or retain it after returning; make a copy if needed.
 	Apply func(target *Object, this Value, argumentsList []Value) (value Value)
 
-	// A trap for the new operator, Reflect.construct
+	// A trap for the new operator, Reflect.construct.
+	// The argumentsList slice is owned by the runtime and is only valid for the duration of the
+	// call. The trap must not modify it or retain it after returning; make a copy if needed.
 	Construct func(target *Object, argumentsList []Value, newTarget *Object) (value *Object)
 }
 

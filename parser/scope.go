@@ -18,6 +18,15 @@ type _scope struct {
 	allowYield      bool
 	declarationList []*ast.VariableDeclaration
 
+	// Set inside a real parameter list, as opposed to a parenthesized list that
+	// may turn out to be one.
+	inGenuineFuncParams bool
+
+	// Errors that are only errors if the enclosing parenthesized list turns out
+	// to be an arrow function parameter list (await/yield expressions in formal
+	// parameters).
+	funcParamErrors *funcParamErrorScope
+
 	labels []unistring.String
 }
 

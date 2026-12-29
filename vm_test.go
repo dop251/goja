@@ -357,3 +357,29 @@ func BenchmarkLoadVal(b *testing.B) {
 		_ = ins
 	}
 }
+
+func TestReadPropertyOfNullish(t *testing.T) {
+	const SCRIPT = `
+	const key = "foo";
+	for (const v of [null, undefined]) {
+		const cases = {
+			"v.foo": () => v.foo,
+			"v.foo()": () => v.foo(),
+			"v[key]": () => v[key],
+			"v[key]()": () => v[key](),
+			"v[key]++": () => v[key]++,
+			"v.foo += 1": () => v.foo += 1,
+		};
+		for (const name of Object.keys(cases)) {
+			let message;
+			try {
+				cases[name]();
+			} catch (e) {
+				message = e.message;
+			}
+			assert.sameValue(message, "Cannot read property 'foo' of " + v, name);
+		}
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

@@ -197,12 +197,23 @@ func (o *objectGoMapReflect) setForeignIdx(idx valueInt, val, receiver Value, th
 	return o._setForeignIdx(idx, trueValIfPresent(o.hasOwnPropertyIdx(idx)), val, receiver, throw)
 }
 
+func (o *objectGoMapReflect) _define(key reflect.Value, val Value, throw bool) bool {
+	if val == nil {
+		if key.IsValid() && o.fieldsValue.MapIndex(key).IsValid() {
+			// no new value (e.g. Object.seal()), keep the current one
+			return true
+		}
+		val = _undefined
+	}
+	return o._put(key, val, throw)
+}
+
 func (o *objectGoMapReflect) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
 	if !o.val.runtime.checkHostObjectPropertyDescr(name, descr, throw) {
 		return false
 	}
 
-	return o._put(o.strToKey(name.String(), throw), descr.Value, throw)
+	return o._define(o.strToKey(name.String(), throw), descr.Value, throw)
 }
 
 func (o *objectGoMapReflect) defineOwnPropertyIdx(idx valueInt, descr PropertyDescriptor, throw bool) bool {
@@ -210,7 +221,7 @@ func (o *objectGoMapReflect) defineOwnPropertyIdx(idx valueInt, descr PropertyDe
 		return false
 	}
 
-	return o._put(o.toKey(idx, throw), descr.Value, throw)
+	return o._define(o.toKey(idx, throw), descr.Value, throw)
 }
 
 func (o *objectGoMapReflect) hasOwnPropertyStr(name unistring.String) bool {
@@ -245,6 +256,20 @@ func (o *objectGoMapReflect) deleteIdx(idx valueInt, throw bool) bool {
 	}
 	o.fieldsValue.SetMapIndex(key, reflect.Value{})
 	return true
+}
+
+// sameGoMap returns true if both values refer to the same non-nil map. A nil map has no identity: two nil struct fields
+// become different maps as soon as something is assigned to them, so they are not the same. It is enough to check one
+// of the values for nil, because a nil and a non-nil map have different pointers.
+func sameGoMap(a, b reflect.Value) bool {
+	return a.Type() == b.Type() && !a.IsNil() && a.UnsafePointer() == b.UnsafePointer()
+}
+
+func (o *objectGoMapReflect) equal(other objectImpl) bool {
+	if other, ok := other.(*objectGoMapReflect); ok {
+		return o.fieldsValue == other.fieldsValue || sameGoMap(o.fieldsValue, other.fieldsValue)
+	}
+	return false
 }
 
 type gomapReflectPropIter struct {

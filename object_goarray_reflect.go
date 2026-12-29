@@ -174,6 +174,12 @@ func (o *objectGoArrayReflect) getOwnPropIdx(idx valueInt) Value {
 }
 
 func (o *objectGoArrayReflect) _putIdx(idx int, v Value, throw bool) bool {
+	if l := o.fieldsValue.Len(); idx >= l {
+		// a slice has been extended by now
+		o.val.runtime.typeErrorResult(throw, "Cannot set element %d of a Go array of length %d", idx, l)
+		return false
+	}
+
 	cached := o.valueCache.get(idx)
 	if cached != nil {
 		copyReflectValueWrapper(cached)
@@ -257,6 +263,10 @@ func (o *objectGoArrayReflect) defineOwnPropertyIdx(idx valueInt, descr Property
 		}
 		val := descr.Value
 		if val == nil {
+			if i < o.fieldsValue.Len() {
+				// no new value (e.g. Object.seal()), keep the current one
+				return true
+			}
 			val = _undefined
 		}
 		return o.putIdx(i, val, throw)
@@ -272,6 +282,10 @@ func (o *objectGoArrayReflect) defineOwnPropertyStr(name unistring.String, descr
 		}
 		val := descr.Value
 		if val == nil {
+			if idx < o.fieldsValue.Len() {
+				// no new value (e.g. Object.seal()), keep the current one
+				return true
+			}
 			val = _undefined
 		}
 		return o.putIdx(idx, val, throw)
@@ -349,6 +363,9 @@ func (o *objectGoArrayReflect) sortGet(i int) Value {
 }
 
 func (o *objectGoArrayReflect) swap(i int, j int) {
+	if max(i, j) >= o.fieldsValue.Len() {
+		return
+	}
 	vi := o.fieldsValue.Index(i)
 	vj := o.fieldsValue.Index(j)
 	tmp := reflect.New(o.fieldsValue.Type().Elem()).Elem()

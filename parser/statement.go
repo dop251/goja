@@ -175,10 +175,10 @@ func (self *_parser) parseFunctionParameterList() *ast.ParameterList {
 			self.scope.inFuncParams = false
 		}()
 	}
-	savedInGenuineFuncParams := self.inGenuineFuncParams
-	self.inGenuineFuncParams = true
+	savedInGenuineFuncParams := self.scope.inGenuineFuncParams
+	self.scope.inGenuineFuncParams = true
 	defer func() {
-		self.inGenuineFuncParams = savedInGenuineFuncParams
+		self.scope.inGenuineFuncParams = savedInGenuineFuncParams
 	}()
 	for self.token != token.RIGHT_PARENTHESIS && self.token != token.EOF {
 		if self.token == token.ELLIPSIS {
@@ -291,15 +291,21 @@ func (self *_parser) parseArrowFunctionBody(async bool) (ast.ConciseBody, []*ast
 	allowAwait := self.scope.allowAwait
 	allowYield := self.scope.allowYield
 	inFuncParams := self.scope.inFuncParams
+	inGenuineFuncParams := self.scope.inGenuineFuncParams
+	funcParamErrors := self.scope.funcParamErrors
 	self.scope.inAsync = async
 	self.scope.allowAwait = async
 	self.scope.allowYield = false
 	self.scope.inFuncParams = false
+	self.scope.inGenuineFuncParams = false
+	self.scope.funcParamErrors = nil
 	defer func() {
 		self.scope.inAsync = inAsync
 		self.scope.allowAwait = allowAwait
 		self.scope.allowYield = allowYield
 		self.scope.inFuncParams = inFuncParams
+		self.scope.inGenuineFuncParams = inGenuineFuncParams
+		self.scope.funcParamErrors = funcParamErrors
 	}()
 
 	return &ast.ExpressionBody{

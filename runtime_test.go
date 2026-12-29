@@ -1049,6 +1049,33 @@ func TestRuntime_ExportToFuncFail(t *testing.T) {
 	}
 }
 
+func TestRuntime_ExportToFuncThrowNullishValue(t *testing.T) {
+	vm := New()
+	for _, value := range []string{"null", "undefined"} {
+		v, err := vm.RunString(`(function() {
+			const e = new Error("testing");
+			e.value = ` + value + `;
+			throw e;
+		})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fn func() (string, error)
+		err = vm.ExportTo(v, &fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fn()
+		var ex *Exception
+		if !errors.As(err, &ex) {
+			t.Fatalf("%s: unexpected error: %v", value, err)
+		}
+		if msg := ex.Value().ToObject(vm).Get("message"); msg.String() != "testing" {
+			t.Fatalf("%s: unexpected message: %v", value, msg)
+		}
+	}
+}
+
 func TestRuntime_ExportToCallable(t *testing.T) {
 	const SCRIPT = `
 	function f(param) {
@@ -1411,15 +1438,13 @@ func TestSortComparatorReturnValueFloats(t *testing.T) {
 
 func TestSortComparatorReturnValueNegZero(t *testing.T) {
 	const SCRIPT = `
-	var a = [2, 1];
-	a.sort( function(a, b) { return a > b ? 0 : -0; } );
-	for (var i = 1; i < a.length; i++) {
-		if (a[i] < a[i-1]) {
-			throw new Error("Array is not sorted: " + a);
-		}
-	}
+	// -(a.key - b.key) is -0 for equal keys, which must keep their order
+	const a = [{key: 1, id: "a"}, {key: 2, id: "b"}, {key: 1, id: "c"}, {key: 2, id: "d"}];
+	const compare = (a, b) => -(a.key - b.key);
+	assert.sameValue(a.toSorted(compare).map(x => x.id).join(), "b,d,a,c", "toSorted");
+	assert.sameValue(a.sort(compare).map(x => x.id).join(), "b,d,a,c", "sort");
 	`
-	testScript(SCRIPT, _undefined, t)
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestObjectToLocaleStringNoToString(t *testing.T) {
@@ -4166,6 +4191,21 @@ func TestToInt32LargeFloat(t *testing.T) {
 	if got := v.String(); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
+}
+
+func TestToNarrowIntLargeFloat(t *testing.T) {
+	const SCRIPT = `
+	const values = [2**63, 2**63 + 2**11, -(2**63) - 2**11, 1e20, 1e300, -1e300, 2**53 + 2, -1.9, 255.9, Infinity, NaN];
+	for (const [ctor, expected] of [
+		[Int8Array, [0, 0, 0, 0, 0, 0, 2, -1, -1, 0, 0]],
+		[Uint8Array, [0, 0, 0, 0, 0, 0, 2, 255, 255, 0, 0]],
+		[Int16Array, [0, 2048, -2048, 0, 0, 0, 2, -1, 255, 0, 0]],
+		[Uint16Array, [0, 2048, 63488, 0, 0, 0, 2, 65535, 255, 0, 0]],
+	]) {
+		assert(compareArray(new ctor(values), expected), ctor.name + ": " + new ctor(values));
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestPromiseReactionNilThis(t *testing.T) {

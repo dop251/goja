@@ -326,3 +326,52 @@ func TestGoMapUnicode(t *testing.T) {
 		t.Fatalf("Unexpected value: %v", res)
 	}
 }
+
+func TestGoMapEquality(t *testing.T) {
+	type S struct {
+		M, Nil1, Nil2 map[string]int
+	}
+	m := map[string]any{}
+	m["self"] = m
+	mr := map[string]int{"a": 1}
+	vm := New()
+	vm.Set("m", m)
+	vm.Set("o", map[string]any{
+		"m":    m,
+		"mr":   mr,
+		"copy": map[string]int{"a": 1},
+	})
+	vm.Set("a", []any{1, m, mr})
+	vm.Set("s", &S{M: mr})
+	vm.testScriptWithTestLib(`
+	assert(o.m === o.m, "map[string]any");
+	assert(o.m === m && m.self === m);
+	assert(o.mr === o.mr, "map[string]int");
+	assert(o.mr === s.M && s.M === s.M);
+	assert(o.mr !== o.copy);
+	assert(s.Nil1 === s.Nil1, "same nil field");
+	assert(s.Nil1 !== s.Nil2, "different nil fields");
+	assert(s.M !== s.Nil1 && s.Nil1 !== s.M, "nil and non-nil");
+	assert.sameValue(a.indexOf(o.m), 1);
+	assert.sameValue(a.indexOf(o.mr), 2);
+	assert.throws(TypeError, () => JSON.stringify(m), "circular structure");
+	`, _undefined, t)
+}
+
+func TestGoMapDefinePropertyWithoutValue(t *testing.T) {
+	vm := New()
+	vm.Set("o", map[string]any{"1": 42})
+	vm.testScriptWithTestLib(`
+	Object.defineProperty(o, "1", {enumerable: true});
+	assert.sameValue(o[1], 42, "string key");
+	Object.defineProperty(o, 1, {writable: true});
+	assert.sameValue(o[1], 42, "integer key");
+	assert(Reflect.defineProperty(o, 1, {}));
+	assert.sameValue(o[1], 42, "empty descriptor");
+	Object.defineProperty(o, "a", {writable: true});
+	assert("a" in o, "new property");
+	assert.sameValue(o.a, null);
+	Object.seal(o);
+	assert.sameValue(o[1], 42, "seal");
+	`, _undefined, t)
+}
