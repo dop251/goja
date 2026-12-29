@@ -975,7 +975,18 @@ func (r *Runtime) builtin_thrower(call FunctionCall) Value {
 }
 
 func (r *Runtime) eval(srcVal String, direct, strict bool) Value {
-	src := escapeInvalidUtf16(srcVal)
+	return r.evalAST(r.parseEval(escapeInvalidUtf16(srcVal)), direct, strict)
+}
+
+func (r *Runtime) parseEval(src string) *js_ast.Program {
+	prg, err := Parse("<eval>", src, r.parserOptions...)
+	if err != nil {
+		panic(r.wrapCompilerError(err))
+	}
+	return prg
+}
+
+func (r *Runtime) evalAST(prg *js_ast.Program, direct, strict bool) Value {
 	vm := r.vm
 	inGlobal := true
 	if direct {
@@ -996,9 +1007,9 @@ func (r *Runtime) eval(srcVal String, direct, strict bool) Value {
 			funcObj = vm.stack[sb-1]
 		}
 	}
-	p, err := r.compile("<eval>", src, strict, inGlobal, r.vm)
+	p, err := compileAST(prg, strict, inGlobal, r.vm)
 	if err != nil {
-		panic(err)
+		panic(r.wrapCompilerError(err))
 	}
 
 	vm.prg = p
@@ -1525,18 +1536,23 @@ func compileAST(prg *js_ast.Program, strict, inGlobal bool, evalVm *vm) (p *Prog
 func (r *Runtime) compile(name, src string, strict, inGlobal bool, evalVm *vm) (p *Program, err error) {
 	p, err = compile(name, src, strict, inGlobal, evalVm, r.parserOptions...)
 	if err != nil {
-		switch x1 := err.(type) {
-		case *CompilerSyntaxError:
-			err = &Exception{
-				val: r.builtin_new(r.getSyntaxError(), []Value{newStringValue(x1.Error())}),
-			}
-		case *CompilerReferenceError:
-			err = &Exception{
-				val: r.newError(r.getReferenceError(), x1.Message),
-			} // TODO proper message
-		}
+		err = r.wrapCompilerError(err)
 	}
 	return
+}
+
+func (r *Runtime) wrapCompilerError(err error) error {
+	switch x1 := err.(type) {
+	case *CompilerSyntaxError:
+		err = &Exception{
+			val: r.builtin_new(r.getSyntaxError(), []Value{newStringValue(x1.Error())}),
+		}
+	case *CompilerReferenceError:
+		err = &Exception{
+			val: r.newError(r.getReferenceError(), x1.Message),
+		} // TODO proper message
+	}
+	return err
 }
 
 // RunString executes the given string in the global context.
