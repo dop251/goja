@@ -109,6 +109,11 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 		}
 	}
 	if l <= uint32(len(a.values)) {
+		for _, val := range a.values[l:] {
+			if val != nil {
+				a.objCount--
+			}
+		}
 		if l >= 16 && l < uint32(cap(a.values))>>2 {
 			ar := make([]Value, l)
 			copy(ar, a.values)
@@ -477,6 +482,7 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 	if idx < uint32(len(a.values)) {
 		existing = a.values[idx]
 	}
+	_, wasProp := existing.(*valueProperty)
 	prop, ok := a.baseObject._defineOwnProperty("", func() unistring.String { return unistring.String(strconv.FormatUint(uint64(idx), 10)) }, existing, desc, throw)
 	if ok {
 		if idx >= a.length {
@@ -487,12 +493,22 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 		if a.expand(idx) {
 			a.ensureUnshared()
 			a.values[idx] = prop
-			a.objCount++
+			if existing == nil {
+				a.objCount++
+			}
 			if _, ok := prop.(*valueProperty); ok {
-				a.propValueCount++
+				if !wasProp {
+					a.propValueCount++
+				}
+			} else if wasProp {
+				a.propValueCount--
 			}
 		} else {
-			a.val.self.(*sparseArrayObject).add(idx, prop)
+			sa := a.val.self.(*sparseArrayObject)
+			sa.add(idx, prop)
+			if _, ok := prop.(*valueProperty); ok {
+				sa.propValueCount++
+			}
 		}
 	}
 	return ok

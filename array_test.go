@@ -455,3 +455,31 @@ func TestArrayProtoStaleLength(t *testing.T) {
 		testScriptWithTestLib(SCRIPT, _undefined, t)
 	})
 }
+
+func TestArrayHolesAfterRemovingElements(t *testing.T) {
+	const SCRIPT = `
+	function check(remove) {
+		var a = [1, 2, 3];
+		remove(a);
+		a[3] = 4;
+		assert.sameValue(a.includes(undefined), true, remove + ": includes()");
+		assert.sameValue(a.concat().hasOwnProperty(2), false, remove + ": concat()");
+		assert.sameValue(a.slice().hasOwnProperty(2), false, remove + ": slice()");
+	}
+	check(function(a) { a.pop(); });
+	check(function(a) { a.length = 1; });
+	check(function(a) { a.length = 0; });
+
+	var a = [1, , 3];
+	Object.defineProperty(a, 0, {value: 5, writable: true, enumerable: true, configurable: true});
+	assert.sameValue(a.includes(undefined), true, "redefined element");
+
+	a = [1, 2];
+	Object.defineProperty(a, 0, {get: function() { return 3; }, configurable: true});
+	Object.defineProperty(a, 0, {get: function() { return 4; }, configurable: true});
+	delete a[0];
+	a[0] = 5;
+	assert(compareArray(a.slice(), [5, 2]), "redefined accessor");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

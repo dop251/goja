@@ -345,3 +345,25 @@ func TestSparseArrayDeleteNonConfigurable(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestSparseArraySwitchByNonConfigurable(t *testing.T) {
+	const SCRIPT = `
+	var a = [1];
+	// This turns the array into a sparse one
+	Object.defineProperty(a, 100000, {value: 2});
+	a.length = 1;
+	assert.sameValue(a.length, 100001);
+	assert.sameValue(a[100000], 2);
+
+	a = [];
+	a[8000] = 0;
+	for (var i = 0; i < 1023; i++) {
+		a[i] = i;
+	}
+	// And this turns it back
+	Object.defineProperty(a, 1023, {value: 1023});
+	a.length = 0;
+	assert.sameValue(a.length, 1024);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
