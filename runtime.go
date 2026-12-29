@@ -959,8 +959,10 @@ func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 	return r.newPrimitiveObject(v, proto, classBoolean)
 }
 
+// builtin_new calls one of the built-in constructors on behalf of the runtime. The call is not counted against the call
+// stack limit, because the runtime must be able to create an error when the limit has been reached.
 func (r *Runtime) builtin_new(construct *Object, args []Value) *Object {
-	return r.toConstructor(construct)(nilSafeArgs(args), construct)
+	return construct.self.(*nativeFuncObject).constructFn(nilSafeArgs(args), construct)
 }
 
 func (r *Runtime) builtin_thrower(call FunctionCall) Value {
@@ -2679,7 +2681,8 @@ func (r *Runtime) SetMaxCallStackSize(size int) {
 // New is an equivalent of the 'new' operator allowing to call it directly from Go.
 func (r *Runtime) New(construct Value, args ...Value) (o *Object, err error) {
 	err = r.try(func() {
-		o = r.builtin_new(r.toObject(construct), args)
+		c := r.toObject(construct)
+		o = r.toConstructor(c)(nilSafeArgs(args), c)
 	})
 	return
 }

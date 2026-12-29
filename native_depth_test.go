@@ -2,6 +2,7 @@ package goja
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"testing"
 )
@@ -64,6 +65,60 @@ func TestNativeRecursionFromGo(t *testing.T) {
 	}
 	if d := r.vm.nativeCallDepth; d != 0 {
 		t.Fatalf("native call depth %d after the call, want 0", d)
+	}
+}
+
+// An error can be thrown in the last frame within the limit, where creating it must not exceed the limit itself.
+func TestNativeCallsNextToLimit(t *testing.T) {
+	const limit = 10
+	for _, body := range []string{
+		`null.x`,
+		`undeclared`,
+		`new Array(-1)`,
+		`throw new Error()`,
+		`Reflect.apply(Math.abs, null, [1])`,
+		`JSON.parse("{")`,
+		`eval("(")`,
+		`new RegExp("(")`,
+		`new Proxy({}, {}).x`,
+		`new Map().size`,
+		`[1].values().map(x => x).next()`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			for n := 0; n <= limit+1; n++ {
+				r := New()
+				r.SetMaxCallStackSize(limit)
+				_, err := r.RunString(fmt.Sprintf(`
+				function f(n) {
+					if (n > 0) return f(n - 1);
+					%s;
+				}
+				f(%d)`, body, n))
+				var ex *Exception
+				var overflow *StackOverflowError
+				if err != nil && !errors.As(err, &ex) && !errors.As(err, &overflow) {
+					t.Fatalf("at depth %d: %v", n, err)
+				}
+			}
+		})
+	}
+
+	r := New()
+	r.SetMaxCallStackSize(limit)
+	v, err := r.RunString(`
+	let deepest;
+	function g() {
+		try { null.x } catch (e) { deepest = e }
+		g();
+	}
+	try { g() } finally { }`)
+	var overflow *StackOverflowError
+	if !errors.As(err, &overflow) {
+		t.Fatalf("%v, %v", v, err)
+	}
+	v, err = r.RunString(`deepest instanceof TypeError`)
+	if err != nil || !v.ToBoolean() {
+		t.Fatalf("the error in the last frame is not a TypeError: %v, %v", v, err)
 	}
 }
 
