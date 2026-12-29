@@ -1141,6 +1141,13 @@ func TestRegexpLegacyOctalEscape(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestRegexpNestingDepth(t *testing.T) {
+	testScriptWithTestLib(`
+	assert.throws(SyntaxError, () => new RegExp("(".repeat(1e6) + ")".repeat(1e6)));
+	assert.sameValue(new RegExp("(".repeat(1000) + "a" + ")".repeat(1000)).exec("a").length, 1001);
+	`, _undefined, t)
+}
+
 func TestRegexpStickyReplaceLastIndexPastEnd(t *testing.T) {
 	const SCRIPT = `
 	var re = /a/y;
