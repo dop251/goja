@@ -1700,3 +1700,24 @@ func TestProxy_trap_keeps_arguments(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestProxyCallableHasInstance(t *testing.T) {
+	const SCRIPT = `
+	function C() {}
+	const proto = {};
+	const proxy = new Proxy(C, {
+		get(target, key, receiver) {
+			if (key === "prototype") {
+				return proto;
+			}
+			return Reflect.get(target, key, receiver);
+		}
+	});
+	assert.sameValue(Object.create(proto) instanceof proxy, true);
+	assert.sameValue(new C() instanceof proxy, false);
+	assert.sameValue(1 instanceof proxy, false);
+	assert.sameValue(Function.prototype[Symbol.hasInstance].call(new Proxy(C, {}), new C()), true);
+	assert.throws(TypeError, () => ({} instanceof new Proxy({}, {})));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

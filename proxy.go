@@ -927,6 +927,13 @@ func (p *proxyObject) assertCallable() (call func(FunctionCall) Value, ok bool) 
 	return nil, false
 }
 
+func (p *proxyObject) hasInstance(v Value) bool {
+	if p.call != nil {
+		return hasInstance(p.val, v)
+	}
+	return p.baseObject.hasInstance(v)
+}
+
 func (p *proxyObject) vmCall(vm *vm, n int) {
 	vm.pushCtx()
 	vm.prg = nil
