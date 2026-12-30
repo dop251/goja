@@ -7262,3 +7262,26 @@ func TestConciseArrowBodyDoesNotInheritFunctionContext(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestAssignToFuncExprName(t *testing.T) {
+	// The assignment has no effect in non-strict code, but the value must not be left on the stack.
+	const SCRIPT = `
+	function caught(f) {
+		assert.sameValue(f(), "error");
+	}
+	caught(function f() { f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { f++; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { f += 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { [f] = [1]; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { ({f} = {f: 1}); try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { for (f of [1, 2]); try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { for (f in [1, 2]); try { throw "error"; } catch (e) { return e; } });
+	caught(function f(a = 1) { f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { eval(""); f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { return (() => { f = 1; try { throw "error"; } catch (e) { return e; } })(); });
+
+	assert.sameValue((function f() { return f = 1; })(), 1);
+	assert.sameValue((function f() { f = 1; return typeof f; })(), "function");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
