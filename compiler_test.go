@@ -5109,6 +5109,39 @@ func TestVariadicUseStackVars(t *testing.T) {
 	testScript(SCRIPT, asciiString("C"), t)
 }
 
+func TestVariadicCallOptChain(t *testing.T) {
+	const SCRIPT = `
+	const args = [1, 2];
+	const n = null;
+	const o = {
+		m(...args) {
+			return {sum: args.reduce((a, b) => a + b, 0), self: this};
+		},
+		s: "abc",
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", n?.(...args), "b"), "a,,b", "n?.()");
+    assert.sameValue(join("a", n?.m(...args), "b"), "a,,b", "n?.m()");
+	assert.sameValue(join("a", o.x?.(...args), "b"), "a,,b", "o.x?.()");
+	assert.sameValue(join("a", o?.x?.(0, ...args), "b"), "a,,b", "o?.x?.()");
+	assert.sameValue(join("a", n?.m(...args).x(...args), "b"), "a,,b", "n?.m().x()");
+	assert.sameValue(join("a", o.m(...args).x?.y(...args).z, "b"), "a,,b", "o.m().x?.y().z");
+	assert.sameValue(join(...args, n?.m(...args), ...args), "1,2,,1,2", "nested");
+	assert.sameValue([1, n?.m(...args)].length, 2, "array literal");
+	n?.m(...args);
+	assert(delete n?.m(...args).x, "delete");
+
+	const res = o?.m?.(...args, ...args);
+	assert.sameValue(res.sum, 6);
+	assert.sameValue(res.self, o);
+	assert.sameValue(o.s?.concat(...args), "abc12");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestCatchParamPattern(t *testing.T) {
 	const SCRIPT = `
 	function f() {
@@ -5605,6 +5638,61 @@ func TestOptChainCallee(t *testing.T) {
 	var o = {n: null};
 	assert.sameValue(o.m?.(true), undefined);
 	assert.sameValue(o.n?.(true), undefined);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestOptChainCallResultCallee(t *testing.T) {
+	const SCRIPT = `
+	const n = null;
+	const o = {
+		f() {
+			return (...args) => args.join();
+		},
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", n?.()(), "b"), "a,,b", "n?.()()");
+	assert.sameValue(join("a", n?.f()(), "b"), "a,,b", "n?.f()()");
+	assert.sameValue(join("a", o.x?.(1)(2).y, "b"), "a,,b", "o.x?.()().y");
+	assert.sameValue(join("a", n?.f()?.()(), "b"), "a,,b", "n?.f()?.()()");
+	assert.sameValue(join("a", n?.f(...[1])(...[2])(3), "b"), "a,,b", "spread");
+	assert(delete n?.f()().x, "delete");
+	assert.sameValue(o?.f()(1, 2), "1,2");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestOptChainParenthesizedCallee(t *testing.T) {
+	const SCRIPT = `
+	const o = {
+		n: null,
+		m() {
+			return this;
+		},
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", (o.n?.f)?.(1), "b"), "a,,b", "dot");
+	assert.sameValue(join("a", (o.n?.["f"])?.(1), "b"), "a,,b", "bracket");
+	assert.sameValue(join("a", (o.x?.().f)?.(1), "b"), "a,,b", "call and dot");
+	assert.sameValue(join("a", (o.x?.())?.(1), "b"), "a,,b", "call");
+	assert.sameValue(join("a", (o.n?.f)?.(...[1, 2]), "b"), "a,,b", "spread");
+	assert.sameValue((o?.m)(), o, "this");
+	assert.sameValue((o?.m)?.(...[1, 2]), o, "this, spread");
+	assert.throws(TypeError, () => (o.n?.f)(1));
+
+	class C {
+		#f;
+		static call(c) {
+			return join("a", (c?.#f)?.(1), "b");
+		}
+	}
+	assert.sameValue(C.call(null), "a,,b", "private");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

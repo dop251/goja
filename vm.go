@@ -1128,6 +1128,17 @@ func (_loadUndef) exec(vm *vm) {
 	vm.pc++
 }
 
+type _insertUndefThis struct{}
+
+var insertUndefThis _insertUndefThis
+
+// inserts undefined (as 'this') below the callee, which is at the top of the stack
+func (_insertUndefThis) exec(vm *vm) {
+	vm.push(vm.stack[vm.sp-1])
+	vm.stack[vm.sp-2] = _undefined
+	vm.pc++
+}
+
 type _loadNil struct{}
 
 var loadNil _loadNil
@@ -3849,12 +3860,42 @@ func (_boxThis) exec(vm *vm) {
 
 var variadicMarker Value = newSymbol(asciiString("[variadic marker]"))
 
-type _startVariadic struct{}
+// startVariadicSuper pushes the variadic marker for a super() call, where there is no callee on the stack.
+type _startVariadicSuper struct{}
 
-var startVariadic _startVariadic
+var startVariadicSuper _startVariadicSuper
 
-func (_startVariadic) exec(vm *vm) {
-	vm.push(variadicMarker)
+func (_startVariadicSuper) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp] = variadicMarker
+	vm.sp = sp + 1
+	vm.pc++
+}
+
+// startVariadicNew inserts the variadic marker below the callee.
+type _startVariadicNew struct{}
+
+var startVariadicNew _startVariadicNew
+
+func (_startVariadicNew) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp], vm.stack[sp-1] = vm.stack[sp-1], variadicMarker
+	vm.sp = sp + 1
+	vm.pc++
+}
+
+// startVariadicCall inserts the variadic marker below 'this' and the callee.
+type _startVariadicCall struct{}
+
+var startVariadicCall _startVariadicCall
+
+func (_startVariadicCall) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp], vm.stack[sp-1], vm.stack[sp-2] = vm.stack[sp-1], vm.stack[sp-2], variadicMarker
+	vm.sp = sp + 1
 	vm.pc++
 }
 
