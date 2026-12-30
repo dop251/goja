@@ -1110,6 +1110,42 @@ func TestIfMultipleLabels(t *testing.T) {
 	testScript(SCRIPT, _undefined, t)
 }
 
+func TestContinueMultipleLabels(t *testing.T) {
+	const SCRIPT = `
+	const res = [];
+	a: b: c: for (let i = 0; i < 2; i++) {
+		d: e: for (const j of [1, 2, 3]) {
+			try {
+				if (j === 1) continue d;
+				if (i === 0) continue a;
+				if (j === 2) continue e;
+				if (j === 3) continue b;
+			} finally {
+				res.push(i + "" + j);
+			}
+			res.push("unreachable");
+		}
+		res.push("unreachable");
+	}
+	let n = 0;
+	f: g: do {
+		n++;
+		h: while (true) continue f;
+	} while (n < 3);
+	i: j: for (const k in {x: 1, y: 2}) {
+		n++;
+		l: { continue i; }
+		n = 0;
+	}
+	res.push(n);
+	assert.sameValue(res.join(), "01,02,11,12,13,5");
+
+	assert.throws(SyntaxError, () => eval("a: b: { while (true) { continue a; } }"));
+	assert.throws(SyntaxError, () => eval("while (false) a: b: { continue a; }"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestLabelledFunctionDeclaration(t *testing.T) {
 	const SCRIPT = `
 	assert.sameValue(g(), 1, "hoisted");

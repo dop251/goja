@@ -324,6 +324,7 @@ type block struct {
 	breaking   *block // set when the 'finally' block is an empty break statement sequence
 	needResult bool
 	async      bool // for-await loop
+	loopLabel  bool // blockLabel only: the labelled statement is a loop with more than one label
 }
 
 func (c *compiler) leaveScopeBlock(enter *enterBlock) {
