@@ -139,14 +139,43 @@ func (o *objectGoSlice) shrink(size int) {
 	*o.data = (*o.data)[:size]
 }
 
+func (o *baseObject) checkExtensibleIdx(idx int, throw bool) bool {
+	if !o.extensible {
+		o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
+		return false
+	}
+	return true
+}
+
+func (r *Runtime) checkLengthWritable(writable bool, throw bool) bool {
+	if !writable {
+		r.typeErrorResult(throw, "length is not writable")
+		return false
+	}
+	return true
+}
+
+func (o *baseObject) checkGoSliceGrow(idx int, lenWritable bool, throw bool) bool {
+	return o.checkExtensibleIdx(idx, throw) && o.val.runtime.checkLengthWritable(lenWritable, throw)
+}
+
+func (o *baseObject) checkGoSliceLength(curLen int, v uint32, lenWritable bool, throw bool) (int, bool) {
+	if !o.val.runtime.checkLengthWritable(lenWritable, throw) {
+		return 0, false
+	}
+	if bits.UintSize == 32 && v > math.MaxInt32 {
+		panic(rangeError("Integer value overflows 32-bit int"))
+	}
+	newLen := int(v)
+	if newLen > curLen && !o.checkExtensibleIdx(curLen, throw) {
+		return 0, false
+	}
+	return newLen, true
+}
+
 func (o *objectGoSlice) putIdx(idx int, v Value, throw bool) bool {
 	if idx >= len(*o.data) {
-		if !o.extensible {
-			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
-			return false
-		}
-		if !o.lenWritable {
-			o.val.runtime.typeErrorResult(throw, "length is not writable")
+		if !o.checkGoSliceGrow(idx, o.lenWritable, throw) {
 			return false
 		}
 		o.grow(idx + 1)
@@ -156,20 +185,12 @@ func (o *objectGoSlice) putIdx(idx int, v Value, throw bool) bool {
 }
 
 func (o *objectGoSlice) putLength(v uint32, throw bool) bool {
-	if !o.lenWritable {
-		o.val.runtime.typeErrorResult(throw, "length is not writable")
+	curLen := len(*o.data)
+	newLen, ok := o.checkGoSliceLength(curLen, v, o.lenWritable, throw)
+	if !ok {
 		return false
 	}
-	if bits.UintSize == 32 && v > math.MaxInt32 {
-		panic(rangeError("Integer value overflows 32-bit int"))
-	}
-	newLen := int(v)
-	curLen := len(*o.data)
 	if newLen > curLen {
-		if !o.extensible {
-			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", curLen)
-			return false
-		}
 		o.grow(newLen)
 	} else if newLen < curLen {
 		o.shrink(newLen)
@@ -206,8 +227,7 @@ func (o *objectGoSlice) setOwnStr(name unistring.String, val Value, throw bool) 
 		return o.putIdx(idx, val, throw)
 	} else {
 		if name == "length" {
-			if !o.lenWritable {
-				o.val.runtime.typeErrorResult(throw, "length is not writable")
+			if !o.val.runtime.checkLengthWritable(o.lenWritable, throw) {
 				return false
 			}
 			return o.putLength(o.val.runtime.toLengthUint32(val), throw)
