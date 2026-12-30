@@ -4695,3 +4695,21 @@ func TestFunctionCallArgumentsNeverNil(t *testing.T) {
 		}
 	}
 }
+
+func TestUndeclaredCalleeThrowsBeforeArguments(t *testing.T) {
+	const SCRIPT = `
+	let log = [];
+	function step(label, fn) {
+		try {
+			fn();
+		} catch (e) {
+			log.push(label + ":" + e.name);
+		}
+	}
+	step("call", () => missing((log.push("arg"), null.x)));
+	step("opt", () => missing?.(log.push("opt-arg")));
+	step("tag", () => missing` + "`${log.push(\"tag-arg\")}`" + `);
+	log.join(" ");
+	`
+	testScript(SCRIPT, asciiString("call:ReferenceError opt:ReferenceError tag:ReferenceError"), t)
+}

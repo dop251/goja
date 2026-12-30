@@ -3073,7 +3073,7 @@ func TestArrayLiteral(t *testing.T) {
 		}
 	}
 
-	f1Called && !f2Called && f3Called && errorThrown && a === undefined;
+	f1Called && !f2Called && !f3Called && errorThrown && a === undefined;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
