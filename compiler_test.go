@@ -3436,6 +3436,28 @@ func TestObjectLiteral__Proto__(t *testing.T) {
 	testScript(SCRIPT, _null, t)
 }
 
+func TestObjectLiteral__Proto__Methods(t *testing.T) {
+	const SCRIPT = `
+	let o = {__proto__: null, __proto__() {}};
+	assert.sameValue(Object.getPrototypeOf(o), null);
+	assert.sameValue(o.__proto__.name, "__proto__");
+
+	o = {async "__proto__"() {}, *__proto__() {}, __proto__: Array.prototype};
+	assert(o instanceof Array);
+	assert.sameValue(o.__proto__.name, "__proto__");
+
+	let v;
+	o = {__proto__: null, get __proto__() { return 1; }, set __proto__(a) { v = a; }};
+	o.__proto__ = 2;
+	assert.sameValue(Object.getPrototypeOf(o), null);
+	assert.sameValue(o.__proto__, 1);
+	assert.sameValue(v, 2);
+
+	assert.throws(SyntaxError, () => eval("({__proto__: null, __proto__() {}, '__proto__': null})"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestEmptyCodeError(t *testing.T) {
 	if _, err := New().RunString(`i`); err == nil {
 		t.Fatal("Expected an error")
