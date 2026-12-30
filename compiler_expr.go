@@ -1422,6 +1422,17 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 	s.numArgs = paramsCount
 	body := e.body
 	funcs := e.c.extractFunctions(body)
+	var blockFuncs []unistring.String
+	if !s.strict {
+		e.c.bindBlockFunctions(body, func(name unistring.String) bool {
+			if s.boundNames[name] != nil || name == "arguments" && e.typ != funcArrow {
+				// The name of a parameter
+				return false
+			}
+			blockFuncs = append(blockFuncs, name)
+			return true
+		})
+	}
 	var calleeBinding *binding
 
 	emitArgsRestMark := -1
@@ -1502,6 +1513,9 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 		e.c.emit(nil)
 		e.c.compileDeclList(e.declarationList, false)
 		e.c.createFunctionBindings(funcs)
+		for _, name := range blockFuncs {
+			varScope.bindName(name)
+		}
 		e.c.compileLexicalDeclarationsFuncBody(body, calleeBinding)
 		if e.typ != funcArrow {
 			// A var named 'arguments' in the body starts with the arguments object, unless
@@ -1527,6 +1541,9 @@ func (e *compiledFunctionLiteral) compile() (prg *Program, name unistring.String
 		}
 		e.c.compileDeclList(e.declarationList, true)
 		e.c.createFunctionBindings(funcs)
+		for _, name := range blockFuncs {
+			s.bindName(name)
+		}
 		e.c.compileLexicalDeclarations(body, true)
 		if e.isExpr && e.name != nil {
 			if b, created := s.bindNameLexical(e.name.Name, false, 0); created {
