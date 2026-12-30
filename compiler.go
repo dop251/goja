@@ -1023,6 +1023,15 @@ func (c *compiler) compile(in *ast.Program, strict, inGlobal bool, evalVm *vm) {
 			c.emit(enter)
 		}
 	}
+	if c.scope != scope {
+		// The lexical declarations have their own scope, but they still must not conflict with the functions.
+		// Conflicts with the variables are found when the var statements are compiled.
+		for _, decl := range funcs {
+			if name := decl.Function.Name; c.scope.boundNames[name.Name] != nil {
+				c.throwSyntaxErrorf(int(name.Idx)-1, "Identifier '%s' has already been declared", name.Name)
+			}
+		}
+	}
 	if len(scope.bindings) > 0 && !ownLexScope {
 		var lets, consts []unistring.String
 		for _, b := range c.scope.bindings[numFuncs+numVars:] {

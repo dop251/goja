@@ -7516,3 +7516,54 @@ func TestForInOfVarConflict(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestEvalDeclarationConflicts(t *testing.T) {
+	const SCRIPT = `
+	function check(f) {
+		assert.throws(SyntaxError, f, f.toString());
+	}
+	check(() => eval("function a() {} let a"));
+	check(() => eval("const a = 1; function a() {}"));
+	check(() => (0, eval)("function a() {} class a {}"));
+	check(() => eval("'use strict'; function a() {} let a"));
+
+	let count = 0;
+	function checkGlobal(f) {
+		count++;
+		check(f);
+	}
+	{
+		let a, b = 1;
+		const c = 2;
+		class D {}
+		try { eval("var a"); } catch (e) { checkGlobal(() => { throw e; }); }
+		try { eval("var b = 2"); } catch (e) { checkGlobal(() => { throw e; }); }
+		try { eval("function c() {}"); } catch (e) { checkGlobal(() => { throw e; }); }
+		for (const [d] of [[1]]) {
+			try { eval("var x, d"); } catch (e) { checkGlobal(() => { throw e; }); }
+			try { { eval("{ var D }"); } } catch (e) { checkGlobal(() => { throw e; }); }
+		}
+		assert.sameValue(count, 5);
+		assert.sameValue(typeof x, "undefined");
+		assert.sameValue(b, 1);
+
+		eval("'use strict'; var a = 5; function b() {}");
+		eval("let a = 5; { let b = a; }");
+		(0, eval)("var a = 5");
+		assert.sameValue(a, undefined);
+		assert.sameValue(globalThis.a, 5);
+	}
+	try {
+		throw 1;
+	} catch (e) {
+		eval("var e = 2");
+		assert.sameValue(e, 2);
+	}
+	with ({w: 1}) {
+		eval("var w = 2");
+		assert.sameValue(w, 2);
+	}
+	assert.sameValue(w, undefined);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
