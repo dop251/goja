@@ -7489,3 +7489,30 @@ func TestDummyModeNoScopeSideEffects(t *testing.T) {
 	checkStashless("g", `function g() { if (false) { arguments; } return 1; }`)
 	checkStashless("h", `function h() { if (false) { (() => a); } var a = 1; return a; }`)
 }
+
+func TestForInOfVarConflict(t *testing.T) {
+	const SCRIPT = `
+	for (const src of [
+		"{ let i; for (var i of []); }",
+		"{ const i = 0; for (var i in {}); }",
+		"for (let i = 0; i < 2; i++) { for (var i of []); }",
+		"for (let i of [1]) for (var i in {});",
+		"switch (1) { case 1: class i {} default: for (var i of []); }",
+	]) {
+		assert.throws(SyntaxError, () => Function(src), src);
+	}
+	for (var i of [1]) {
+		for (var i in {a: 1}) {
+			let i = 2;
+			assert.sameValue(i, 2);
+		}
+	}
+	assert.sameValue(i, "a");
+	(function(i, [j]) {
+		for (var i of [1]);
+		for (var j of [2]);
+		assert.sameValue(i + j, 3);
+	})(0, [0]);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
