@@ -982,7 +982,8 @@ func (c *compiler) compileStatementsNeedResult(list []ast.Statement, lastProduci
 			leave()
 		}
 	}()
-	for _, st := range list[lastProducingIdx+1:] {
+	tail := list[lastProducingIdx+1:]
+	for i, st := range tail {
 		if c.isHoistedFunctionDecl(st) {
 			continue
 		}
@@ -990,6 +991,9 @@ func (c *compiler) compileStatementsNeedResult(list []ast.Statement, lastProduci
 		if leave == nil {
 			if _, ok := st.(*ast.BranchStatement); ok {
 				leave = c.enterDummyMode()
+				// The lexical bindings of the remaining statements are in the scope of the block, but
+				// the declarations are going to be compiled in the scope of the dummy mode.
+				c.compileLexicalDeclarations(tail[i+1:], true)
 			}
 		}
 	}

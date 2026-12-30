@@ -7174,3 +7174,22 @@ func TestConciseArrowBodyDoesNotInheritFunctionContext(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestLexicalDeclarationsAfterBreak(t *testing.T) {
+	const SCRIPT = `
+	switch (1) {
+	case 1:
+		"one";
+		break;
+		let a = 1;
+		const b = a, {c, d: [e]} = {};
+		class F { m() { return [a, b, c, e, F]; } }
+	case 2:
+		a;
+	}
+	`
+	testScript(SCRIPT, asciiString("one"), t)
+	testScript(`for (var i = 0; i < 3; i++) { i; continue; let z; }`, valueInt(2), t)
+	testScript(`b: { let k = 2; k; break b; let l = () => k + l; }`, valueInt(2), t)
+	testScript(`eval("while (true) { 3; break; const l = 1; }")`, valueInt(3), t)
+}
