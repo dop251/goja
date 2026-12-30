@@ -20,6 +20,14 @@ func (o *objectGoSliceReflect) init() {
 
 func (o *objectGoSliceReflect) _putIdx(idx int, v Value, throw bool) bool {
 	if idx >= o.fieldsValue.Len() {
+		if !o.extensible {
+			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
+			return false
+		}
+		if !o.lenWritable {
+			o.val.runtime.typeErrorResult(throw, "length is not writable")
+			return false
+		}
 		o.grow(idx + 1)
 	}
 	return o.objectGoArrayReflect._putIdx(idx, v, throw)
@@ -61,12 +69,20 @@ func (o *objectGoSliceReflect) shrink(size int) {
 }
 
 func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
+	if !o.lenWritable {
+		o.val.runtime.typeErrorResult(throw, "length is not writable")
+		return false
+	}
 	if bits.UintSize == 32 && v > math.MaxInt32 {
 		panic(rangeError("Integer value overflows 32-bit int"))
 	}
 	newLen := int(v)
 	curLen := o.fieldsValue.Len()
 	if newLen > curLen {
+		if !o.extensible {
+			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", curLen)
+			return false
+		}
 		o.grow(newLen)
 	} else if newLen < curLen {
 		o.shrink(newLen)
@@ -76,6 +92,10 @@ func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
 
 func (o *objectGoSliceReflect) setOwnStr(name unistring.String, val Value, throw bool) bool {
 	if name == "length" {
+		if !o.lenWritable {
+			o.val.runtime.typeErrorResult(throw, "length is not writable")
+			return false
+		}
 		return o.putLength(o.val.runtime.toLengthUint32(val), throw)
 	}
 	return o.objectGoArrayReflect.setOwnStr(name, val, throw)

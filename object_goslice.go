@@ -139,20 +139,37 @@ func (o *objectGoSlice) shrink(size int) {
 	*o.data = (*o.data)[:size]
 }
 
-func (o *objectGoSlice) putIdx(idx int, v Value, throw bool) {
+func (o *objectGoSlice) putIdx(idx int, v Value, throw bool) bool {
 	if idx >= len(*o.data) {
+		if !o.extensible {
+			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", idx)
+			return false
+		}
+		if !o.lenWritable {
+			o.val.runtime.typeErrorResult(throw, "length is not writable")
+			return false
+		}
 		o.grow(idx + 1)
 	}
 	(*o.data)[idx] = v.Export()
+	return true
 }
 
 func (o *objectGoSlice) putLength(v uint32, throw bool) bool {
+	if !o.lenWritable {
+		o.val.runtime.typeErrorResult(throw, "length is not writable")
+		return false
+	}
 	if bits.UintSize == 32 && v > math.MaxInt32 {
 		panic(rangeError("Integer value overflows 32-bit int"))
 	}
 	newLen := int(v)
 	curLen := len(*o.data)
 	if newLen > curLen {
+		if !o.extensible {
+			o.val.runtime.typeErrorResult(throw, "Cannot add property %d, object is not extensible", curLen)
+			return false
+		}
 		o.grow(newLen)
 	} else if newLen < curLen {
 		o.shrink(newLen)
@@ -167,7 +184,7 @@ func (o *objectGoSlice) setOwnIdx(idx valueInt, val Value, throw bool) bool {
 				return res
 			}
 		}
-		o.putIdx(i, val, throw)
+		return o.putIdx(i, val, throw)
 	} else {
 		name := idx.string()
 		if res, ok := o._setForeignStr(name, nil, val, o.val, throw); !ok {
@@ -177,7 +194,6 @@ func (o *objectGoSlice) setOwnIdx(idx valueInt, val Value, throw bool) bool {
 			return res
 		}
 	}
-	return true
 }
 
 func (o *objectGoSlice) setOwnStr(name unistring.String, val Value, throw bool) bool {
@@ -187,9 +203,13 @@ func (o *objectGoSlice) setOwnStr(name unistring.String, val Value, throw bool) 
 				return res
 			}
 		}
-		o.putIdx(idx, val, throw)
+		return o.putIdx(idx, val, throw)
 	} else {
 		if name == "length" {
+			if !o.lenWritable {
+				o.val.runtime.typeErrorResult(throw, "length is not writable")
+				return false
+			}
 			return o.putLength(o.val.runtime.toLengthUint32(val), throw)
 		}
 		if res, ok := o._setForeignStr(name, nil, val, o.val, throw); !ok {
@@ -199,7 +219,6 @@ func (o *objectGoSlice) setOwnStr(name unistring.String, val Value, throw bool) 
 			return res
 		}
 	}
-	return true
 }
 
 func (o *objectGoSlice) setForeignIdx(idx valueInt, val, receiver Value, throw bool) (bool, bool) {
@@ -237,8 +256,7 @@ func (o *objectGoSlice) defineOwnPropertyIdx(idx valueInt, descr PropertyDescrip
 			}
 			val = _undefined
 		}
-		o.putIdx(i, val, throw)
-		return true
+		return o.putIdx(i, val, throw)
 	}
 	o.val.runtime.typeErrorResult(throw, "Cannot define property '%d' on a Go slice", idx)
 	return false
@@ -257,8 +275,7 @@ func (o *objectGoSlice) defineOwnPropertyStr(name unistring.String, descr Proper
 			}
 			val = _undefined
 		}
-		o.putIdx(idx, val, throw)
-		return true
+		return o.putIdx(idx, val, throw)
 	}
 	if name == "length" {
 		return o.val.runtime.defineArrayLength(uint32(len(*o.data)), &o.lenWritable, descr, o.putLength, throw)
