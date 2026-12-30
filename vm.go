@@ -535,6 +535,13 @@ func intToValue(i int64) Value {
 	if i >= -maxInt && i <= maxInt {
 		return valueInt(i)
 	}
+	// maxInt+1 is rounded to maxInt when converted to float
+	if i == maxInt+1 {
+		return valueInt(maxInt)
+	}
+	if i == -(maxInt + 1) {
+		return valueInt(-maxInt)
+	}
 	return valueFloat(i)
 }
 
