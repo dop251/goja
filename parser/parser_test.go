@@ -376,6 +376,10 @@ func TestParserErr(t *testing.T) {
 
 		test("switch (abc) { default: continue; }", "(anonymous): Line 1:25 Illegal continue statement")
 
+		test("switch (abc) {", "(anonymous): Line 1:15 Unexpected end of input")
+
+		test("switch (abc) { case 1: def;", "(anonymous): Line 1:28 Unexpected end of input")
+
 		test("do { abc } *", "(anonymous): Line 1:12 Unexpected token *")
 
 		test("while (true) { break abc; }", "(anonymous): Line 1:16 Undefined label 'abc'")

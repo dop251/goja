@@ -549,13 +549,7 @@ func (self *_parser) parseSwitchStatement() ast.Statement {
 		self.scope.inSwitch = inSwitch
 	}()
 
-	for index := 0; self.token != token.EOF; index++ {
-		if self.token == token.RIGHT_BRACE {
-			node.RightBrace = self.idx
-			self.next()
-			break
-		}
-
+	for index := 0; self.token != token.RIGHT_BRACE && self.token != token.EOF; index++ {
 		clause := self.parseCaseStatement()
 		if clause.Test == nil {
 			if node.Default != -1 {
@@ -565,6 +559,7 @@ func (self *_parser) parseSwitchStatement() ast.Statement {
 		}
 		node.Body = append(node.Body, clause)
 	}
+	node.RightBrace = self.expect(token.RIGHT_BRACE)
 
 	return node
 }
