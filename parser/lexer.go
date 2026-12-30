@@ -264,6 +264,10 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 						tkn = token.IDENTIFIER
 					}
 					return
+				case token.LET, token.STATIC, token.AWAIT:
+					// can be identifiers
+					self.insertSemicolon = true
+					return
 				default:
 					return
 
