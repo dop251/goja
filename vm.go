@@ -1121,6 +1121,17 @@ func (_loadUndef) exec(vm *vm) {
 	vm.pc++
 }
 
+type _insertUndefThis struct{}
+
+var insertUndefThis _insertUndefThis
+
+// inserts undefined (as 'this') below the callee, which is at the top of the stack
+func (_insertUndefThis) exec(vm *vm) {
+	vm.push(vm.stack[vm.sp-1])
+	vm.stack[vm.sp-2] = _undefined
+	vm.pc++
+}
+
 type _loadNil struct{}
 
 var loadNil _loadNil
@@ -3815,7 +3826,7 @@ type _callEvalVariadic struct{}
 var callEvalVariadic _callEvalVariadic
 
 func (_callEvalVariadic) exec(vm *vm) {
-	vm.callEval(vm.countVariadicArgs()-2, false)
+	vm.callEval(vm.removeVariadicMarker(), false)
 }
 
 type _callEvalVariadicStrict struct{}
@@ -3823,7 +3834,7 @@ type _callEvalVariadicStrict struct{}
 var callEvalVariadicStrict _callEvalVariadicStrict
 
 func (_callEvalVariadicStrict) exec(vm *vm) {
-	vm.callEval(vm.countVariadicArgs()-2, true)
+	vm.callEval(vm.removeVariadicMarker(), true)
 }
 
 type _boxThis struct{}
@@ -3866,8 +3877,18 @@ func (vm *vm) countVariadicArgs() int {
 	panic("Variadic marker was not found. Compiler bug.")
 }
 
+// removeVariadicMarker removes the marker preceding the arguments, so that they directly follow the callee,
+// and returns the number of the arguments.
+func (vm *vm) removeVariadicMarker() int {
+	count := vm.countVariadicArgs()
+	args := vm.sp - count
+	copy(vm.stack[args-1:], vm.stack[args:vm.sp])
+	vm.sp--
+	return count
+}
+
 func (_callVariadic) exec(vm *vm) {
-	call(vm.countVariadicArgs() - 2).exec(vm)
+	call(vm.removeVariadicMarker()).exec(vm)
 }
 
 type _endVariadic struct{}
@@ -5187,7 +5208,7 @@ type _superCallVariadic struct{}
 var superCallVariadic _superCallVariadic
 
 func (_superCallVariadic) exec(vm *vm) {
-	superCall(vm.countVariadicArgs()).exec(vm)
+	superCall(vm.removeVariadicMarker()).exec(vm)
 }
 
 type _loadNewTarget struct{}

@@ -3023,6 +3023,9 @@ func (c *compiler) compileRegexpLiteral(v *ast.RegExpLiteral) compiledExpr {
 	return r
 }
 
+// emitCallee puts 'this' and the callee on the stack.
+// The callee may be a part of an optional chain. If the chain short-circuits, it jumps over the rest of the call,
+// therefore nothing else can be put on the stack before the callee is evaluated.
 func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String) {
 	switch callee := callee.(type) {
 	case *compiledDotExpr:
@@ -3055,7 +3058,10 @@ func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String)
 	case *compiledOptionalChain:
 		c.startOptChain()
 		c.emitCallee(callee.expr)
+		c.emit(jump(2))
 		c.endOptChain()
+		// If the chain short-circuits, there is only one value on the stack, instead of 'this' and the callee.
+		c.emit(loadUndef)
 	case *compiledOptional:
 		c.emitCallee(callee.expr)
 		c.block.conts = append(c.block.conts, len(c.p.code))
@@ -3063,18 +3069,19 @@ func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String)
 	case *compiledSuperExpr:
 		// no-op
 	default:
-		c.emit(loadUndef)
 		callee.emitGetter(true)
+		c.emit(insertUndefThis)
 	}
 	return
 }
 
 func (e *compiledCallExpr) emitGetter(putOnStack bool) {
-	if e.isVariadic {
-		e.c.emit(startVariadic)
-	}
 	calleeName := e.c.emitCallee(e.callee)
 
+	if e.isVariadic {
+		// must come after the callee, see emitCallee
+		e.c.emit(startVariadic)
+	}
 	for _, expr := range e.args {
 		expr.emitGetter(true)
 	}
@@ -3125,9 +3132,6 @@ func (e *compiledCallExpr) emitGetter(putOnStack bool) {
 		} else {
 			e.c.emit(call(len(e.args)))
 		}
-	}
-	if e.isVariadic {
-		e.c.emit(endVariadic)
 	}
 	if !putOnStack {
 		e.c.emit(pop)
