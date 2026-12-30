@@ -364,6 +364,7 @@ func (a *sparseArrayObject) _defineIdxProperty(idx uint32, desc PropertyDescript
 	if i < len(a.items) && a.items[i].idx == idx {
 		existing = a.items[i].value
 	}
+	_, wasProp := existing.(*valueProperty)
 	prop, ok := a.baseObject._defineOwnProperty("", func() unistring.String { return unistring.String(strconv.FormatUint(uint64(idx), 10)) }, existing, desc, throw)
 	if ok {
 		if idx >= a.length {
@@ -384,13 +385,23 @@ func (a *sparseArrayObject) _defineIdxProperty(idx uint32, desc PropertyDescript
 					a.lenValue = nil
 				}
 			} else {
-				a.val.self.(*arrayObject).values[idx] = prop
+				ar := a.val.self.(*arrayObject)
+				ar.values[idx] = prop
+				ar.objCount++
+				if _, ok := prop.(*valueProperty); ok {
+					ar.propValueCount++
+				}
+				return true
 			}
 		} else {
 			a.items[i].value = prop
 		}
 		if _, ok := prop.(*valueProperty); ok {
-			a.propValueCount++
+			if !wasProp {
+				a.propValueCount++
+			}
+		} else if wasProp {
+			a.propValueCount--
 		}
 	}
 	return ok

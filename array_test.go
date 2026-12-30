@@ -455,3 +455,83 @@ func TestArrayProtoStaleLength(t *testing.T) {
 		testScriptWithTestLib(SCRIPT, _undefined, t)
 	})
 }
+
+func TestArrayHolesAfterRemovingElements(t *testing.T) {
+	const SCRIPT = `
+	function check(remove) {
+		var a = [1, 2, 3];
+		remove(a);
+		a[3] = 4;
+		assert.sameValue(a.includes(undefined), true, remove + ": includes()");
+		assert.sameValue(a.concat().hasOwnProperty(2), false, remove + ": concat()");
+		assert.sameValue(a.slice().hasOwnProperty(2), false, remove + ": slice()");
+	}
+	check(function(a) { a.pop(); });
+	check(function(a) { a.length = 1; });
+	check(function(a) { a.length = 0; });
+
+	var a = [1, , 3];
+	Object.defineProperty(a, 0, {value: 5, writable: true, enumerable: true, configurable: true});
+	assert.sameValue(a.includes(undefined), true, "redefined element");
+
+	a = [1, 2];
+	Object.defineProperty(a, 0, {get: function() { return 3; }, configurable: true});
+	Object.defineProperty(a, 0, {get: function() { return 4; }, configurable: true});
+	delete a[0];
+	a[0] = 5;
+	assert(compareArray(a.slice(), [5, 2]), "redefined accessor");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayShiftUnshiftCounters(t *testing.T) {
+	const SCRIPT = `
+	var a = [1, 2, 3];
+	Object.setPrototypeOf(a, null);
+	Array.prototype.shift.call(a);
+	a[3] = 4;
+	assert.sameValue(Array.prototype.includes.call(a, undefined), true, "shift");
+
+	a = [1, 2];
+	Object.setPrototypeOf(a, null);
+	Array.prototype.unshift.call(a, 3);
+	assert.sameValue(a[0], 3, "unshift a[0]");
+	assert.sameValue(a[1], 1, "unshift a[1]");
+	assert.sameValue(a[2], 2, "unshift a[2]");
+	assert.sameValue(a.length, 3, "unshift length");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayLengthChangingOptimizationsWithNonWritableLength(t *testing.T) {
+	const SCRIPT = `
+	var a = [1, 2, 3];
+	Object.defineProperty(a, "length", {writable: false});
+	assert.throws(TypeError, function() { a.splice(3, 0, 4, 5); });
+	assert.sameValue(a.length, 3, "splice length");
+	assert.sameValue(a[0], 1, "splice a[0]");
+	assert.sameValue(a[1], 2, "splice a[1]");
+	assert.sameValue(a[2], 3, "splice a[2]");
+	assert.sameValue(Object.prototype.hasOwnProperty.call(a, 3), false, "splice a[3]");
+
+	a = [1, 2, 3];
+	Object.setPrototypeOf(a, null);
+	Object.defineProperty(a, "length", {writable: false});
+	assert.throws(TypeError, function() { Array.prototype.unshift.call(a, 0); });
+	assert.sameValue(a.length, 3, "unshift length");
+	assert.sameValue(a[0], 1, "unshift a[0]");
+	assert.sameValue(a[1], 2, "unshift a[1]");
+	assert.sameValue(a[2], 3, "unshift a[2]");
+	assert.sameValue(Object.prototype.hasOwnProperty.call(a, 3), false, "unshift a[3]");
+
+	a = [1, 2, 3];
+	Object.setPrototypeOf(a, null);
+	Object.defineProperty(a, "length", {writable: false});
+	assert.throws(TypeError, function() { Array.prototype.shift.call(a); });
+	assert.sameValue(a.length, 3, "shift length");
+	assert.sameValue(a[0], 2, "shift a[0]");
+	assert.sameValue(a[1], 3, "shift a[1]");
+	assert.sameValue(Object.prototype.hasOwnProperty.call(a, 2), false, "shift a[2]");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

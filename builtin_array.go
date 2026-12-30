@@ -154,6 +154,7 @@ func (r *Runtime) arrayproto_pop(call FunctionCall) Value {
 			//a._setLengthInt(l, false)
 			a.values[l] = nil
 			a.values = a.values[:l]
+			a.objCount--
 		} else {
 			val = _undefined
 		}
@@ -461,7 +462,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 	a := arraySpeciesCreate(o, actualDeleteCount)
 	// Any other kind of object, such as a Proxy, can run code that changes o when a property is set.
 	if _, isArr := a.self.(*arrayObject); isArr && a != o {
-		if src := r.checkStdArrayObjLen(o, length); src != nil {
+		if src := r.checkStdArrayObjLen(o, length); src != nil && src.lenWritable {
 			if dst := r.checkStdArrayObjWithProto(a); dst != nil {
 				values := make([]Value, actualDeleteCount)
 				copy(values, src.values[actualStart:])
@@ -558,7 +559,7 @@ func (r *Runtime) arrayproto_unshift(call FunctionCall) Value {
 		if newSize >= maxInt {
 			panic(r.NewTypeError("Invalid array length"))
 		}
-		if arr := r.checkStdArrayObjWithProto(o); arr != nil && newSize < math.MaxUint32 {
+		if arr := r.checkStdArrayObjWithProto(o); arr != nil && arr.lenWritable && newSize < math.MaxUint32 {
 			if int64(cap(arr.values)) >= newSize {
 				arr.values = arr.values[:newSize]
 				copy(arr.values[argCount:], arr.values[:length])
@@ -568,7 +569,7 @@ func (r *Runtime) arrayproto_unshift(call FunctionCall) Value {
 				arr.values = values
 			}
 			copy(arr.values, call.Arguments)
-			arr.objCount = arr.length
+			arr.objCount = uint32(newSize)
 		} else {
 			for k := length - 1; k >= 0; k-- {
 				from := valueInt(k)
@@ -1025,7 +1026,7 @@ func (r *Runtime) arrayproto_reverse(call FunctionCall) Value {
 
 func (r *Runtime) arrayproto_shift(call FunctionCall) Value {
 	o := call.This.ToObject(r)
-	if a := r.checkStdArrayObjWithProto(o); a != nil {
+	if a := r.checkStdArrayObjWithProto(o); a != nil && a.lenWritable {
 		if len(a.values) == 0 {
 			if !a.lenWritable {
 				a.setLength(0, true) // will throw
@@ -1037,6 +1038,7 @@ func (r *Runtime) arrayproto_shift(call FunctionCall) Value {
 		a.values[len(a.values)-1] = nil
 		a.values = a.values[:len(a.values)-1]
 		a.length--
+		a.objCount--
 		a.lenValue = nil
 		return first
 	}
