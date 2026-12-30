@@ -3105,15 +3105,17 @@ func (e *compiledCallExpr) emitGetter(putOnStack bool) {
 			e.c.emit(superCall(len(e.args)))
 		}
 	} else if calleeName == "eval" {
-		foundVar := false
-		for sc := e.c.scope; sc != nil; sc = sc.outer {
-			if !foundVar && (sc.variable || sc.isFunction()) {
-				foundVar = true
-				if !sc.strict {
-					sc.dynamic = true
+		if !e.c.dummyMode {
+			foundVar := false
+			for sc := e.c.scope; sc != nil; sc = sc.outer {
+				if !foundVar && (sc.variable || sc.isFunction()) {
+					foundVar = true
+					if !sc.strict {
+						sc.dynamic = true
+					}
 				}
+				sc.dynLookup = true
 			}
-			sc.dynLookup = true
 		}
 
 		if e.c.scope.strict {

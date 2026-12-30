@@ -7321,3 +7321,149 @@ func TestAssignToFuncExprName(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestJumpsInDeadCode(t *testing.T) {
+	const SCRIPT = `
+	function inTry(items) {
+		const res = [];
+		for (const x of items) {
+			try {
+				if (false) {
+					const line = "item " + x;
+					res.push(line, line.length, "skipped");
+					continue;
+				}
+				res.push(x);
+			} finally {
+				if (0) {
+					res.push("a", "b", "c", "d", "e", "f");
+					break;
+				}
+				res.push("f");
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(inTry([1, 2]), "1,f,2,f");
+
+	function labelled() {
+		const res = [];
+		outer: for (let i = 0; i < 2; i++) {
+			for (let j = 0; j < 2; j++) {
+				if (true) {
+					res.push(i + "" + j);
+				} else {
+					res.push("a", "b", "c", "d", "e", "f");
+					break outer;
+				}
+			}
+			while (false) {
+				res.push("a", "b", "c", "d", "e", "f");
+				continue outer;
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(labelled(), "00,01,10,11");
+
+	function block() {
+		let res = "";
+		b: {
+			let v = "a";
+			const get = () => v;
+			res += get();
+			if (null) {
+				res = [res, "a", "b", "c", "d", "e", "f"];
+				break b;
+			}
+			res += "b";
+		}
+		return res + "c";
+	}
+	assert.sameValue(block(), "abc");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestJumpsInDeadCodeGlobal(t *testing.T) {
+	const SCRIPT = `
+	var res = "";
+	for (var i of [1, 2]) {
+		try {
+			res += i;
+		} finally {
+			if (false) break;
+		}
+	}
+	res;
+	`
+	testScript(SCRIPT, asciiString("12"), t)
+}
+
+func TestLexicalDeclarationsAfterBreak(t *testing.T) {
+	const SCRIPT = `
+	switch (1) {
+	case 1:
+		"one";
+		break;
+		let a = 1;
+		const b = a, {c, d: [e]} = {};
+		class F { m() { return [a, b, c, e, F]; } }
+	case 2:
+		a;
+	}
+	`
+	testScript(SCRIPT, asciiString("one"), t)
+	testScript(`for (var i = 0; i < 3; i++) { i; continue; let z; }`, valueInt(2), t)
+	testScript(`b: { let k = 2; k; break b; let l = () => k + l; }`, valueInt(2), t)
+	testScript(`eval("while (true) { 3; break; const l = 1; }")`, valueInt(3), t)
+}
+
+func TestInvalidContinueInDeadCode(t *testing.T) {
+	const SCRIPT = `
+	assert.throws(SyntaxError, () => eval("while (true) { if (false) a: continue a; break; }"));
+	assert.throws(SyntaxError, () => eval("while (false) { a: continue a; }"));
+	assert.throws(SyntaxError, () => eval("while (true) { if (false) a: { continue a; } break; }"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDummyModeSrcMap(t *testing.T) {
+	prg, err := Compile("test.js", "if (false) {\n\tfoo();\n}\nbar();", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < len(prg.srcMap); i++ {
+		if prg.srcMap[i].pc < prg.srcMap[i-1].pc {
+			t.Fatalf("srcMap is not sorted: %v", prg.srcMap)
+		}
+	}
+}
+
+func TestDummyModeNoScopeSideEffects(t *testing.T) {
+	getFuncPrg := func(name, src string) *Program {
+		prg, err := Compile("test.js", src, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ins := range prg.code {
+			if f, ok := ins.(*newFunc); ok && string(f.name) == name {
+				return f.prg
+			}
+		}
+		t.Fatalf("function %q not found", name)
+		return nil
+	}
+
+	checkStashless := func(name, src string) {
+		t.Helper()
+		prg := getFuncPrg(name, src)
+		if _, ok := prg.code[0].(*enterFuncStashless); !ok {
+			t.Fatalf("dummy code de-optimised function %q: %T", name, prg.code[0])
+		}
+	}
+
+	checkStashless("f", `function f(a) { if (false) { eval("x"); } return a; }`)
+	checkStashless("g", `function g() { if (false) { arguments; } return 1; }`)
+	checkStashless("h", `function h() { if (false) { (() => a); } var a = 1; return a; }`)
+}
