@@ -1715,3 +1715,81 @@ func TestGoReflectDefinePropertyWithoutValue(t *testing.T) {
 	assert.throws(TypeError, () => Object.defineProperty(o, "C", {writable: true}));
 	`, _undefined, t)
 }
+
+func TestGoReflectNilEmbeddedPointer(t *testing.T) {
+	type Inner struct {
+		X int
+	}
+	type Deep struct {
+		D int
+	}
+	type Emb struct {
+		E     int
+		Inner Inner
+		*Deep
+	}
+	type S struct {
+		*Emb
+		Q int
+	}
+
+	t.Run("nil", func(t *testing.T) {
+		vm := New()
+		vm.Set("o", &S{Q: 1})
+		vm.testScriptWithTestLib(`
+		"use strict";
+		assert.sameValue(o.Emb, null);
+		assert.sameValue(o.Q, 1);
+		for (const name of ["E", "Inner", "Deep", "D"]) {
+			assert.sameValue(o[name], undefined, name);
+			assert.sameValue(name in o, false, name);
+			assert.sameValue(Object.getOwnPropertyDescriptor(o, name), undefined, name);
+			assert.sameValue(delete o[name], true, name);
+			assert.throws(TypeError, () => { o[name] = 1; }, name);
+			assert.throws(TypeError, () => Object.defineProperty(o, name, {value: 1}), name);
+		}
+		assert(compareArray(Object.keys(o), ["Emb", "Q"]));
+		const names = [];
+		for (const name in o) {
+			names.push(name);
+		}
+		assert(compareArray(names, ["Emb", "Q"]));
+		assert.sameValue(JSON.stringify(o), '{"Emb":null,"Q":1}');
+		`, _undefined, t)
+	})
+
+	t.Run("nested", func(t *testing.T) {
+		vm := New()
+		vm.Set("o", &S{Emb: &Emb{E: 2}, Q: 1})
+		vm.testScriptWithTestLib(`
+		assert.sameValue(o.E, 2);
+		assert.sameValue(o.D, undefined);
+		assert(compareArray(Object.keys(o), ["Emb", "E", "Inner", "Deep", "Q"]));
+		o.Emb.Deep = {D: 3};
+		assert.sameValue(o.D, 3);
+		assert(compareArray(Object.keys(o), ["Emb", "E", "Inner", "Deep", "D", "Q"]));
+		`, _undefined, t)
+	})
+
+	t.Run("becomes nil", func(t *testing.T) {
+		vm := New()
+		vm.Set("o", &S{Emb: &Emb{Inner: Inner{X: 1}}})
+		vm.testScriptWithTestLib(`
+		assert.sameValue(o.Inner.X, 1);
+		o.Emb = null;
+		assert.sameValue(o.Inner, undefined);
+		assert.sameValue("Inner" in o, false);
+		`, _undefined, t)
+	})
+
+	t.Run("export to another type", func(t *testing.T) {
+		vm := New()
+		var dst struct{ E, Q int }
+		if err := vm.ExportTo(vm.ToValue(&S{Q: 1}), &dst); err != nil {
+			t.Fatal(err)
+		}
+		if dst.E != 0 || dst.Q != 1 {
+			t.Fatal(dst)
+		}
+	})
+}

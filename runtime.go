@@ -1887,6 +1887,8 @@ results of this method (ToValue()) applied to the corresponding Go value.
 
 Field properties are writable and non-configurable. Method properties are non-writable and non-configurable.
 
+Fields promoted through an embedded pointer do not exist while the pointer is nil.
+
 Attempt to define a new property or delete an existing property will fail (throw in strict mode) unless it's a Symbol
 property. Symbol properties only exist in the wrapper and do not affect the underlying Go value.
 Note that because a wrapper is created every time a property is accessed it may lead to unexpected results such as this:
