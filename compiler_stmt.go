@@ -84,6 +84,14 @@ func (c *compiler) compileLabeledStatement(v *ast.LabelledStatement, needResult 
 	}
 }
 
+func (c *compiler) isLoop(st ast.Statement) bool {
+	switch st.(type) {
+	case *ast.ForInStatement, *ast.ForOfStatement, *ast.ForStatement, *ast.WhileStatement, *ast.DoWhileStatement:
+		return true
+	}
+	return false
+}
+
 func (c *compiler) updateEnterBlock(enter *enterBlock) {
 	scope := c.scope
 	stashSize, stackSize := 0, 0
@@ -616,8 +624,11 @@ func (c *compiler) findBranchBlock(st *ast.BranchStatement) *block {
 
 func (c *compiler) findBreakBlock(label *ast.Identifier, isBreak bool) (res *block) {
 	if label != nil {
-		var found *block
+		var found, outerLoop *block
 		for b := c.block; b != nil; b = b.outer {
+			if b.typ == blockLoop || b.typ == blockLoopEnum {
+				outerLoop = b
+			}
 			if res == nil {
 				if bb := b.breaking; bb != nil {
 					res = bb
@@ -630,6 +641,10 @@ func (c *compiler) findBreakBlock(label *ast.Identifier, isBreak bool) (res *blo
 				found = b
 				break
 			}
+		}
+		if !isBreak && found != nil && found.typ == blockLabel && found.loopLabel {
+			// One of multiple labels of the same loop
+			found = outerLoop
 		}
 		if !isBreak && found != nil && found.typ != blockLoop && found.typ != blockLoopEnum {
 			c.throwSyntaxErrorf(int(label.Idx)-1, "Illegal continue statement: '%s' does not denote an iteration statement", label.Name)
@@ -1018,6 +1033,7 @@ func (c *compiler) compileGenericLabeledStatement(v ast.Statement, needResult bo
 		outer:      c.block,
 		label:      label,
 		needResult: needResult,
+		loopLabel:  c.isLoop(c.extractLabelled(v)),
 	}
 	c.compileStatement(v, needResult)
 	c.leaveBlock()
