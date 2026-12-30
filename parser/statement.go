@@ -313,6 +313,16 @@ func (self *_parser) parseArrowFunctionBody(async bool) (ast.ConciseBody, []*ast
 	}, nil
 }
 
+// parseFieldInitializer parses the initializer of a class field. It is evaluated as a method, so await and yield of the
+// function that contains the class are not available in it.
+func (self *_parser) parseFieldInitializer() ast.Expression {
+	self.openScope()
+	defer self.closeScope()
+	self.scope.inFunction = true
+
+	return self.parseAssignmentExpression()
+}
+
 func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 	self.enterNesting()
 	defer self.leaveNesting()
@@ -451,7 +461,7 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 			var initializer ast.Expression
 			if self.token == token.ASSIGN {
 				self.next()
-				initializer = self.parseExpression()
+				initializer = self.parseFieldInitializer()
 			}
 
 			if !self.implicitSemicolon && self.token != token.SEMICOLON && self.token != token.RIGHT_BRACE {
