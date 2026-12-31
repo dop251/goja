@@ -1309,6 +1309,8 @@ func TestArrayFastPathWithProto(t *testing.T) {
 	}
 	check(`[1, 2, 3]`, true)
 	check(`class A extends Array {}; A.of(1, 2, 3)`, true)
+	check(`class B extends A {}; B.of(1, 2, 3)`, true)
+	check(`class C extends B {}; C.of(1, 2, 3)`, false)
 	check(`Array.prototype.custom = 1; [1, 2, 3]`, true)
 	check(`Object.setPrototypeOf([1, 2, 3], new Proxy([], {}))`, false)
 	check(`Object.setPrototypeOf([1, 2, 3], Object.freeze([1]))`, false)

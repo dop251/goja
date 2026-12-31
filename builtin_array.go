@@ -1489,8 +1489,13 @@ func (r *Runtime) checkStdArrayObjWithProto(obj *Object) *arrayObject {
 
 // mayInterceptIdxSet reports whether setting a new integer-indexed property of an object with the given
 // prototype could be affected by the prototype chain, i.e. by an accessor or a read-only property.
+// Only short chains are checked (enough for a subclass of a subclass of Array). It returns true for longer ones,
+// because walking them could take longer than the fast path saves.
 func mayInterceptIdxSet(proto *Object) bool {
-	for proto != nil {
+	for depth := 0; proto != nil; depth++ {
+		if depth == 4 {
+			return true
+		}
 		var o *baseObject
 		switch p := proto.self.(type) {
 		case *arrayObject:
