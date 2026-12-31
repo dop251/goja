@@ -833,7 +833,8 @@ func (vm *vm) runWithProfiler() bool {
 		if req == profReqDoSample {
 			pt.stop = time.Now()
 
-			pt.numFrames = len(vm.r.CaptureCallStack(len(pt.frames), pt.frames[:0]))
+			// the frames of the async callers can exceed the requested depth
+			pt.numFrames = min(len(vm.r.CaptureCallStack(len(pt.frames), pt.frames[:0])), len(pt.frames))
 			pt.frames[0].pc = pc
 			atomic.StoreInt32(&pt.req, profReqSampleReady)
 		}

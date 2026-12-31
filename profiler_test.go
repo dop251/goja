@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"io"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,5 +99,32 @@ func TestProfiler1(t *testing.T) {
 
 	if len(pr.Sample) == 0 {
 		t.Fatal("No samples were recorded")
+	}
+}
+
+func TestProfilerDeepAsyncStack(t *testing.T) {
+	err := StartProfile(io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer StopProfile()
+
+	vm := New()
+	time.AfterFunc(200*time.Millisecond, func() {
+		vm.Interrupt(nil)
+	})
+	_, err = vm.RunScript("test.js", `
+		async function f(n) {
+			if (n > 0) {
+				await f(n - 1);
+				return;
+			}
+			await null;
+			for(;;) {}
+		}
+		f(200);
+	`)
+	if _, ok := err.(*InterruptedError); !ok {
+		t.Fatal(err)
 	}
 }
