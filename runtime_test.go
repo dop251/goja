@@ -1447,6 +1447,19 @@ func TestSortComparatorReturnValueNegZero(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestNumericToLocaleStringReservedArguments(t *testing.T) {
+	const SCRIPT = `
+	assert.sameValue((1234.5).toLocaleString("en-US"), "1234.5");
+	assert.sameValue((10).toLocaleString(2), "10");
+	assert.sameValue(new Number(255).toLocaleString(undefined, {style: "percent"}), "255");
+	assert.sameValue(10n.toLocaleString("en-US"), "10");
+	assert.sameValue(Object(255n).toLocaleString(16), "255");
+	assert.throws(TypeError, () => Number.prototype.toLocaleString.call("1"));
+	assert.throws(TypeError, () => BigInt.prototype.toLocaleString.call(1));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestObjectToLocaleStringNoToString(t *testing.T) {
 	const SCRIPT = `
 	assert.throws(TypeError, () => Object.prototype.toLocaleString.call(Object.create(null)));
