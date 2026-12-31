@@ -7516,3 +7516,30 @@ func TestForInOfVarConflict(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestDeleteNonReference(t *testing.T) {
+	const SCRIPT = `
+	let count = 0;
+	const f = () => ++count;
+	const results = [delete (f(), 1), delete [f()], delete {a: f()}, delete !f(), delete (f() + 1), delete typeof f(),
+		delete f(), delete f?.(), delete (f() ? f() : 0), delete (count += 1), delete count++, delete delete [f()],
+		delete ` + "`${f()}`" + `, delete class { static { f(); } }, delete function() { f(); }, delete 1, delete this];
+	assert(results.every(r => r === true));
+	assert.sameValue(count, 15);
+
+	delete (f(), 1);
+	assert.sameValue(count, 16);
+
+	function* g() {
+		return delete (yield 1);
+	}
+	const iter = g();
+	assert.sameValue(iter.next().value, 1);
+	assert.sameValue(iter.next().value, true);
+
+	assert.throws(ReferenceError, () => delete (0, missing));
+	assert.throws(TypeError, () => delete [...1]);
+	assert.throws(TypeError, () => { delete (1n + 1); });
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

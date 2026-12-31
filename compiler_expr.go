@@ -316,11 +316,8 @@ func (e *baseCompiledExpr) emitRef() {
 	e.c.assert(false, e.offset, "Cannot emit reference for this type of expression")
 }
 
-func (e *baseCompiledExpr) emitDelete(putOnStack bool) {
-	if putOnStack {
-		e.addSrcMap()
-		e.c.emitLiteralValue(valueTrue)
-	}
+func (e *baseCompiledExpr) emitDelete(bool) {
+	e.c.assert(false, e.offset, "delete is not implemented for this type of expression")
 }
 
 func (e *baseCompiledExpr) emitUnary(func(), func(), bool, bool) {
@@ -2518,7 +2515,18 @@ func (e *compiledUnaryExpr) emitGetter(putOnStack bool) {
 		e.c.emit(typeof)
 		goto end
 	case token.DELETE:
-		e.operand.emitDelete(putOnStack)
+		switch e.operand.(type) {
+		case *compiledIdentifierExpr, *compiledDotExpr, *compiledBracketExpr, *compiledPrivateDotExpr,
+			*compiledSuperDotExpr, *compiledSuperBracketExpr, *compiledOptionalChain:
+			e.operand.emitDelete(putOnStack)
+		default:
+			// Not a reference. The result is always true, but the expression still has to be evaluated.
+			e.c.emitExpr(e.operand, false)
+			if putOnStack {
+				e.addSrcMap()
+				e.c.emitLiteralValue(valueTrue)
+			}
+		}
 		return
 	case token.MINUS:
 		e.c.emitExpr(e.operand, true)
