@@ -1260,9 +1260,6 @@ func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, 
 }
 
 func (g *generatorObject) callDelegated(method func(FunctionCall) Value, v Value) (Value, bool) {
-	if method == nil {
-		panic(g.val.runtime.NewTypeError("iterator.next is missing or not a function"))
-	}
 	res := g.val.runtime.toObject(method(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
 	if iteratorComplete(res) {
 		g.delegated = nil
@@ -1318,6 +1315,9 @@ func (g *generatorObject) next(v Value) Value {
 	}
 	if g.delegated != nil {
 		res, done := g.tryCallDelegated(func() (Value, bool) {
+			if g.delegated.next == nil {
+				panic(g.val.runtime.NewTypeError("iterator.next is missing or not a function"))
+			}
 			return g.callDelegated(g.delegated.next, v)
 		})
 		if !done {
