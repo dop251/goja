@@ -2,6 +2,7 @@ package goja
 
 import (
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -249,4 +250,82 @@ func TestWeakMapWellKnownSymbolKeyConcurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestWeakMapKeysRemovedAfterGC(t *testing.T) {
+	vm := New()
+	var wm weakMap
+	kept := vm.NewObject()
+	wm.set(kept.getWeakMapRefs(true), valueTrue)
+	for i := 0; i < 100; i++ {
+		wm.set(vm.NewObject().getWeakMapRefs(true), valueTrue)
+	}
+	size := func() int {
+		wm.keys.Lock()
+		defer wm.keys.Unlock()
+		return len(wm.keys.m)
+	}
+
+	for range 5 {
+		runtime.GC()
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+		if size() == 1 {
+			break
+		}
+	}
+	if s := size(); s != 1 {
+		t.Fatalf("the weak map has %d keys, expected 1", s)
+	}
+	if !wm.has(kept.getWeakMapRefs(false)) {
+		t.Fatal("weak map does not have the key that is still reachable")
+	}
+}
+
+func TestWeakMapDeleteAndSetAgain(t *testing.T) {
+	const SCRIPT = `
+	const m = new WeakMap();
+	const key = {};
+	assert.sameValue(m.delete(key), false);
+	for (let i = 0; i < 3; i++) {
+		m.set(key, i);
+		assert.sameValue(m.get(key), i);
+		assert.sameValue(m.delete(key), true);
+		assert.sameValue(m.delete(key), false);
+		assert.sameValue(m.has(key), false);
+		assert.sameValue(m.get(key), undefined);
+	}
+	m.set(key, undefined);
+	assert.sameValue(m.has(key), true);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+// The time per key should not depend on the number of keys.
+func BenchmarkWeakMap(b *testing.B) {
+	for _, n := range []int{100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			vm := New()
+			vm.Set("n", n)
+			prg := MustCompile("test.js", `
+			(function() {
+				const m = new WeakMap();
+				const keys = [];
+				for (let i = 0; i < n; i++) {
+					const key = {};
+					keys.push(key);
+					m.set(key, i);
+				}
+				for (const key of keys) {
+					m.get(key);
+				}
+			})()`, true)
+			for b.Loop() {
+				if _, err := vm.RunProgram(prg); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*n), "ns/key")
+		})
+	}
 }
