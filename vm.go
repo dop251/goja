@@ -4568,6 +4568,18 @@ func (vm *vm) checkBindLexGlobal(names []unistring.String) {
 	}
 }
 
+// checkBindOuterLex checks that the names do not conflict with the lexical declarations of the blocks around
+// a direct eval() in the global code.
+func (vm *vm) checkBindOuterLex(names []unistring.String) {
+	for _, name := range names {
+		for s := vm.stash; s.outer != nil; s = s.outer {
+			if idx, exists := s.names[name]; exists && idx&maskVar == 0 {
+				panic(vm.alreadyDeclared(name))
+			}
+		}
+	}
+}
+
 type bindVars struct {
 	names     []unistring.String
 	deletable bool
@@ -4604,6 +4616,11 @@ type bindGlobal struct {
 }
 
 func (b *bindGlobal) exec(vm *vm) {
+	if vm.stash != nil && vm.stash.outer != nil {
+		// A direct eval() in a block
+		vm.checkBindOuterLex(b.funcs)
+		vm.checkBindOuterLex(b.vars)
+	}
 	vm.checkBindFuncsGlobal(b.funcs)
 	vm.checkBindLexGlobal(b.lets)
 	vm.checkBindLexGlobal(b.consts)
