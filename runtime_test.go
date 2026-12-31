@@ -1049,6 +1049,53 @@ func TestRuntime_ExportToFuncFail(t *testing.T) {
 	}
 }
 
+func TestRuntime_ExportToFuncResultConversionThrows(t *testing.T) {
+	vm := New()
+	for _, src := range []string{
+		`() => 1n`,
+		`() => Symbol()`,
+		`() => ({valueOf() {throw new TypeError("testing")}})`,
+	} {
+		v, err := vm.RunString(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fn func() (int, error)
+		err = vm.ExportTo(v, &fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := fn()
+		var ex *Exception
+		if !errors.As(err, &ex) {
+			t.Fatalf("%s: unexpected error: %v", src, err)
+		}
+		if name := ex.Value().ToObject(vm).Get("name"); name.String() != "TypeError" {
+			t.Fatalf("%s: unexpected error: %v", src, ex)
+		}
+		if res != 0 {
+			t.Fatalf("%s: unexpected result: %d", src, res)
+		}
+	}
+
+	// An interrupt during the conversion.
+	vm.Set("interrupt", func() { vm.Interrupt("stop") })
+	v, err := vm.RunString(`() => ({valueOf() {interrupt(); for (;;) {}}})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fn func() (int, error)
+	err = vm.ExportTo(v, &fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fn()
+	var ie *InterruptedError
+	if !errors.As(err, &ie) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestRuntime_ExportToFuncThrowNullishValue(t *testing.T) {
 	vm := New()
 	for _, value := range []string{"null", "undefined"} {
