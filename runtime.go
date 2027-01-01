@@ -1654,18 +1654,7 @@ func (r *Runtime) RunProgram(p *Program) (result Value, err error) {
 // This method is not safe for concurrent use and should only be called by a Go function that is
 // called from a running script.
 func (r *Runtime) CaptureCallStack(depth int, stack []StackFrame) []StackFrame {
-	l := len(r.vm.callStack)
-	var offset int
-	if depth > 0 {
-		offset = l - depth + 1
-		if offset < 0 {
-			offset = 0
-		}
-	}
-	if stack == nil {
-		stack = make([]StackFrame, 0, l-offset+1)
-	}
-	return r.vm.captureStack(stack, offset)
+	return r.vm.captureStack(stack, depth)
 }
 
 // Interrupt a running JavaScript. The corresponding Go call will return an *InterruptedError containing v.

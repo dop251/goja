@@ -54,6 +54,43 @@ func TestProfiler(t *testing.T) {
 	vm.Interrupt(nil)
 }
 
+func TestProfilerDeepAsyncStack(t *testing.T) {
+	vm := New()
+	pt := new(profTracker)
+	// Trigger the sample directly to avoid relying on the profiler goroutine and timers.
+	vm.vm.profTracker = pt
+	vm.Set("sample", func(call FunctionCall) Value {
+		atomic.StoreInt32(&pt.req, profReqDoSample)
+		return Undefined()
+	})
+	vm.Set("stop", func(call FunctionCall) Value {
+		atomic.StoreInt32(&pt.req, profReqStop)
+		vm.vm.profTracker = nil
+		return Undefined()
+	})
+	_, err := vm.RunScript("test.js", `
+		async function f(n) {
+			if (n > 0) {
+				await f(n - 1);
+				return;
+			}
+			await null;
+			sample();
+			for (let i = 0; i < 10; i++) {}
+			stop();
+		}
+		f(200);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt.numFrames != profMaxStackDepth {
+		t.Fatalf("expected %d frames, got %d", profMaxStackDepth, pt.numFrames)
+	}
+	var buf profBuffer
+	buf.addSample(pt)
+}
+
 func TestProfiler1(t *testing.T) {
 	t.Skip("This test takes too long with race detector enabled and is non-deterministic. It's left here mostly for documentation purposes.")
 

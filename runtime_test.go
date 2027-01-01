@@ -3414,6 +3414,39 @@ func TestAsyncStacktrace(t *testing.T) {
 	testAsyncFuncWithTestLibX(SCRIPT, _undefined, t)
 }
 
+func TestCaptureCallStackDepthAsync(t *testing.T) {
+	vm := New()
+	calls := 0
+	vm.Set("capture", func(call FunctionCall) Value {
+		calls++
+		depth := int(call.Argument(0).ToInteger())
+		frames := vm.CaptureCallStack(depth, nil)
+		if len(frames) != depth {
+			t.Errorf("CaptureCallStack(%d) returned %d frames", depth, len(frames))
+		}
+		return vm.ToValue(len(frames))
+	})
+	_, err := vm.RunString(`
+		async function f(n) {
+			if (n > 0) {
+				await f(n - 1);
+				return;
+			}
+			await null;
+			capture(1);
+			capture(2);
+			capture(64);
+		}
+		f(200);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Fatalf("capture called %d times, want 3", calls)
+	}
+}
+
 func TestPanicPropagation(t *testing.T) {
 	r := New()
 	r.Set("doPanic", func() {

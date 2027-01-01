@@ -107,7 +107,7 @@ func (e *errorObject) iterateStringKeys() iterNextFunc {
 func (e *errorObject) init() {
 	e.baseObject.init()
 	vm := e.val.runtime.vm
-	e.stack = vm.captureStack(make([]StackFrame, 0, len(vm.callStack)+1), 0)
+	e.stack = vm.captureStack(nil, 0)
 }
 
 func (r *Runtime) newErrorObject(proto *Object, class string) *errorObject {
