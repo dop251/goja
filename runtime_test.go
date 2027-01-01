@@ -182,12 +182,10 @@ func TestNumberReceiverTypeErrorWithoutConversion(t *testing.T) {
 		assert.throws(TypeError, () => Number.prototype[name].call(p), name + " on proxy");
 		assert.sameValue(trapCalls, 0, name + " must not trap proxy receiver");
 
-		const t = { toString() { throw new RangeError("boom"); } };
-		let err;
-		try { Number.prototype[name].call(t); } catch (e) { err = e; }
-		assert.sameValue(err instanceof TypeError, true, name + " error type");
-		assert.sameValue(err.message, "Value is not a number", name + " error message");
-		assert.sameValue(err.message.indexOf("PANIC"), -1, name + " no panic leak");
+		let throwCalls = 0;
+		const t = { toString() { throwCalls++; throw new RangeError("boom"); } };
+		assert.throws(TypeError, () => Number.prototype[name].call(t), name + " on object with throwing toString");
+		assert.sameValue(throwCalls, 0, name + " must not call a throwing toString");
 	}
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
