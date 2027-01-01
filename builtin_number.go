@@ -24,7 +24,10 @@ func (r *Runtime) toNumber(v Value) Value {
 			return _positiveZero
 		}
 	}
-	panic(r.NewTypeError("Value is not a number: %s", v))
+	// Do not format v into the message: formatting would run user-observable
+	// conversions (toString/valueOf/Symbol.toPrimitive, Proxy traps) on a
+	// non-number receiver, see https://tc39.es/ecma262/#sec-thisnumbervalue
+	panic(r.NewTypeError("Value is not a number"))
 }
 
 func (r *Runtime) numberproto_valueOf(call FunctionCall) Value {

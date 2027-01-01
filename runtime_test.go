@@ -166,6 +166,31 @@ func TestNumberFormatRounding(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestNumberReceiverTypeErrorWithoutConversion(t *testing.T) {
+	// Number.prototype methods must throw a TypeError for non-number receivers
+	// without converting the receiver to a string.
+	const SCRIPT = `
+	const methods = ["valueOf", "toString", "toLocaleString", "toFixed", "toExponential", "toPrecision"];
+	for (const name of methods) {
+		let calls = 0;
+		const o = { toString() { calls++; return "x"; }, valueOf() { calls++; return "x"; }, [Symbol.toPrimitive]() { calls++; return "x"; } };
+		assert.throws(TypeError, () => Number.prototype[name].call(o), name + " on object");
+		assert.sameValue(calls, 0, name + " must not convert object receiver");
+
+		let trapCalls = 0;
+		const p = new Proxy({}, { get() { trapCalls++; throw new Error("trap"); } });
+		assert.throws(TypeError, () => Number.prototype[name].call(p), name + " on proxy");
+		assert.sameValue(trapCalls, 0, name + " must not trap proxy receiver");
+
+		let throwCalls = 0;
+		const t = { toString() { throwCalls++; throw new RangeError("boom"); } };
+		assert.throws(TypeError, () => Number.prototype[name].call(t), name + " on object with throwing toString");
+		assert.sameValue(throwCalls, 0, name + " must not call a throwing toString");
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestBinOctalNumbers(t *testing.T) {
 	const SCRIPT = `
 	0b111;
