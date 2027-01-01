@@ -1721,6 +1721,41 @@ func TestPrefixIncDot(t *testing.T) {
 	testScript(SCRIPT, asciiString("43First!43"), t)
 }
 
+func TestIncDecNonIntOperand(t *testing.T) {
+	const SCRIPT = `
+	let s = "1";
+	s++;
+	assert(Number.isSafeInteger(s), "string++");
+	assert.sameValue(new Map([[2, "two"]]).get(s), "two", "string++ as a Map key");
+
+	s = "3";
+	s--;
+	assert(Number.isSafeInteger(s), "string--");
+	assert.sameValue(new Set([2, s]).size, 1, "string-- as a Set value");
+
+	let z = -0;
+	z++;
+	assert(Number.isSafeInteger(z), "-0++");
+
+	z = -0;
+	z--;
+	assert(Number.isSafeInteger(z), "-0--");
+
+	const o = {x: "1"};
+	o.x++;
+	assert(Number.isSafeInteger(o.x), "string property++");
+
+	let f = 0.5;
+	f++;
+	assert.sameValue(f, 1.5, "0.5++");
+
+	let u;
+	u++;
+	assert.sameValue(u, NaN, "undefined++");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestPostDecObj(t *testing.T) {
 	const SCRIPT = `
 	var object = {valueOf: function() {return 1}};
