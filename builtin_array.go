@@ -1634,6 +1634,163 @@ func (r *Runtime) array_from(call FunctionCall) Value {
 	return arr
 }
 
+// arrayFromAsync holds the state of a single Array.fromAsync call across awaits.
+// Only one input or mapper result is awaited at a time.
+type arrayFromAsync struct {
+	cap     *promiseCapability
+	array   *Object
+	iter    *iteratorRecord
+	items   *Object // array-like input, when iter is nil
+	length  int64
+	index   int64
+	mapper  func(FunctionCall) Value
+	thisArg Value
+
+	onNext, onValue, onMapped, onError, onMapError *jobCallback
+}
+
+func (r *Runtime) array_fromAsync(call FunctionCall) Value {
+	cap := r.newPromiseCapability(r.getPromise())
+	cap.try(func() {
+		a := &arrayFromAsync{cap: cap, thisArg: call.Argument(2)}
+		if mapper := call.Argument(1); mapper != _undefined {
+			var ok bool
+			if a.mapper, ok = assertCallable(mapper); !ok {
+				panic(r.NewTypeError("mapper is not a function"))
+			}
+		}
+
+		items := call.Argument(0)
+		var args []Value
+		if method := toMethod(r.getV(items, SymAsyncIterator)); method != nil {
+			a.iter = r.getIterator(items, method)
+		} else if method := toMethod(r.getV(items, SymIterator)); method != nil {
+			a.iter = r.createAsyncFromSyncIterator(r.getIterator(items, method))
+		} else {
+			a.items = items.ToObject(r)
+			a.length = toLength(a.items.self.getStr("length", nil))
+			args = []Value{intToValue(a.length)}
+		}
+
+		if obj, ok := call.This.(*Object); ok && obj != r.global.Array {
+			if ctor := obj.self.assertConstructor(); ctor != nil {
+				a.array = ctor(args, nil)
+			}
+		}
+		if a.array == nil {
+			if a.length > math.MaxUint32 {
+				panic(r.newError(r.getRangeError(), "Invalid array length"))
+			}
+			a.array = r.newArrayValues(nil)
+		}
+		// Reuse the same handlers for every element.
+		a.onNext = a.callback(a.step)
+		a.onValue = a.callback(a.mapValue)
+		a.onMapped = a.callback(a.store)
+		a.onError = a.callback(a.cap.reject)
+		a.onMapError = a.callback(a.close)
+		a.next()
+	})
+	return cap.promise
+}
+
+func (a *arrayFromAsync) callback(resume func(Value)) *jobCallback {
+	return &jobCallback{callback: func(call FunctionCall) Value {
+		a.cap.try(func() { resume(call.Argument(0)) })
+		return _undefined
+	}}
+}
+
+func (a *arrayFromAsync) await(value Value, fulfilled, rejected *jobCallback) {
+	r := a.array.runtime
+	promise := r.promiseResolve(r.getPromise(), value).self.(*Promise)
+	promise.addReactions(&promiseReaction{
+		typ:     promiseReactionFulfill,
+		handler: fulfilled,
+	}, &promiseReaction{
+		typ:     promiseReactionReject,
+		handler: rejected,
+	})
+}
+
+func (a *arrayFromAsync) next() {
+	if a.iter != nil {
+		if a.index >= maxInt-1 {
+			a.close(a.array.runtime.NewTypeError("Too many elements"))
+			return
+		}
+		if a.iter.next == nil {
+			panic(a.array.runtime.NewTypeError("iterator.next is not a function"))
+		}
+		result := a.iter.next(FunctionCall{This: a.iter.iterator})
+		a.await(result, a.onNext, a.onError)
+	} else if a.index < a.length {
+		v := a.items.self.getIdx(valueInt(a.index), nil)
+		a.await(nilSafe(v), a.onValue, a.onError)
+	} else {
+		a.finish()
+	}
+}
+
+func (a *arrayFromAsync) step(value Value) {
+	result := a.array.runtime.toObject(value)
+	if iteratorComplete(result) {
+		a.finish()
+		return
+	}
+	// Await the iterator result, not its value. The async-from-sync
+	// wrapper already awaits the values of synchronous iterators.
+	a.mapValue(iteratorValue(result))
+}
+
+func (a *arrayFromAsync) mapValue(value Value) {
+	if a.mapper == nil {
+		a.store(value)
+		return
+	}
+	if ex := a.array.runtime.vm.try(func() {
+		mapped := a.mapper(FunctionCall{This: a.thisArg, Arguments: []Value{value, intToValue(a.index)}})
+		a.await(nilSafe(mapped), a.onMapped, a.onMapError)
+	}); ex != nil {
+		a.close(ex.val)
+	}
+}
+
+func (a *arrayFromAsync) store(value Value) {
+	if ex := a.array.runtime.vm.try(func() {
+		createDataPropertyOrThrow(a.array, intToValue(a.index), value)
+	}); ex != nil {
+		a.close(ex.val)
+		return
+	}
+	a.index++
+	a.next()
+}
+
+func (a *arrayFromAsync) finish() {
+	a.array.self.setOwnStr("length", intToValue(a.index), true)
+	a.cap.resolve(a.array)
+}
+
+// AsyncIteratorClose for a throw completion waits for return() but preserves
+// the original error even if getting, calling or awaiting return fails.
+func (a *arrayFromAsync) close(reason Value) {
+	if a.iter != nil {
+		var waiting bool
+		_ = a.array.runtime.vm.try(func() {
+			if ret := toMethod(a.iter.iterator.self.getStr("return", nil)); ret != nil {
+				reject := a.callback(func(Value) { a.cap.reject(reason) })
+				a.await(ret(FunctionCall{This: a.iter.iterator}), reject, reject)
+				waiting = true
+			}
+		})
+		if waiting {
+			return
+		}
+	}
+	a.cap.reject(reason)
+}
+
 func (r *Runtime) array_isArray(call FunctionCall) Value {
 	if o, ok := call.Argument(0).(*Object); ok {
 		if isArray(o) {
@@ -1783,6 +1940,7 @@ func (r *Runtime) getArray() *Object {
 func (r *Runtime) createArray(val *Object) objectImpl {
 	o := r.newNativeFuncConstructObj(val, r.builtin_newArray, "Array", r.getArrayPrototype(), 1)
 	o._putProp("from", r.newNativeFunc(r.array_from, "from", 1), true, false, true)
+	o._putProp("fromAsync", r.newNativeFunc(r.array_fromAsync, "fromAsync", 1), true, false, true)
 	o._putProp("isArray", r.newNativeFunc(r.array_isArray, "isArray", 1), true, false, true)
 	o._putProp("of", r.newNativeFunc(r.array_of, "of", 0), true, false, true)
 	r.putSpeciesReturnThis(o)

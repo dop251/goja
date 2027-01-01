@@ -39,6 +39,12 @@ var (
 		"test/built-ins/Date/prototype/toISOString/15.9.5.43-0-10.js": true,
 
 		// async generator
+		"test/built-ins/Array/fromAsync/async-iterable-async-mapped-awaits-once.js":                                                                   true,
+		"test/built-ins/Array/fromAsync/async-iterable-input-iteration-err.js":                                                                        true,
+		"test/built-ins/Array/fromAsync/async-iterable-input.js":                                                                                      true,
+		"test/built-ins/Array/fromAsync/asyncitems-asynciterator-exists.js":                                                                           true,
+		"test/built-ins/Array/fromAsync/mapfn-async-iterable-async.js":                                                                                true,
+		"test/built-ins/Array/fromAsync/mapfn-sync-iterable-async.js":                                                                                 true,
 		"test/language/expressions/optional-chaining/member-expression.js":                                                                            true,
 		"test/language/expressions/class/elements/same-line-async-method-rs-static-async-generator-method-privatename-identifier-alt.js":              true,
 		"test/language/expressions/class/elements/same-line-async-method-rs-static-async-generator-method-privatename-identifier.js":                  true,
@@ -154,7 +160,6 @@ var (
 		"regexp-duplicate-named-groups",
 		"regexp-v-flag",
 		"explicit-resource-management",
-		"Array.fromAsync",
 
 		"source-phase-imports",
 		"import-attributes",
