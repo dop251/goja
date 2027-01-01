@@ -126,6 +126,8 @@ const (
 	DEBUGGER
 
 	INSTANCEOF
+	IMPORT
+	EXPORT
 
 	ESCAPED_RESERVED_WORD
 	// Non-reserved keywords below
@@ -242,6 +244,8 @@ var token2string = [...]string{
 	CONTINUE:                    "continue",
 	DEBUGGER:                    "debugger",
 	INSTANCEOF:                  "instanceof",
+	IMPORT:                      "import",
+	EXPORT:                      "export",
 }
 
 var keywordTable = map[string]_keyword{
@@ -337,15 +341,13 @@ var keywordTable = map[string]_keyword{
 		futureKeyword: true,
 	},
 	"export": {
-		token:         KEYWORD,
-		futureKeyword: true,
+		token: EXPORT,
 	},
 	"extends": {
 		token: EXTENDS,
 	},
 	"import": {
-		token:         KEYWORD,
-		futureKeyword: true,
+		token: IMPORT,
 	},
 	"super": {
 		token: SUPER,

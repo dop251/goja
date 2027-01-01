@@ -1,11 +1,11 @@
 goja
 ====
 
-ECMAScript 5.1(+) implementation in Go.
+ECMAScript 6 (ES2015+) implementation in Go.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/dop251/goja.svg)](https://pkg.go.dev/github.com/dop251/goja)
 
-Goja is an implementation of ECMAScript 5.1 in pure Go with emphasis on standard compliance and
+Goja is an implementation of ECMAScript 6 (ES2015) and later features in pure Go with emphasis on standard compliance and
 performance.
 
 This project was largely inspired by [otto](https://github.com/robertkrimen/otto).
@@ -15,12 +15,10 @@ The minimum required Go version is 1.26.
 Features
 --------
 
- * Full ECMAScript 5.1 support (including regex and strict mode).
- * Passes nearly all [tc39 tests](https://github.com/tc39/test262) for the features implemented so far. The goal is to
-   pass all of them. See .tc39_test262_checkout.sh for the latest working commit id.
- * Capable of running Babel, Typescript compiler and pretty much anything written in ES5.
+ * Full ECMAScript 5.1 support and ECMAScript 6 (ES2015) support (excluding Tail Call Optimization), including ES6 Modules (`import`/`export`, live bindings, cyclic dependencies, Module Namespace exotic objects; post-ES6 dynamic `import()`, `import.meta`, and Top-Level `await` are not yet supported).
+ * Passes nearly all [tc39 tests](https://github.com/tc39/test262) for ES5.1, ES6 (excluding Tail Call Optimization), and many ES2016+ features. See `.tc39_test262_checkout.sh` for the latest working commit id.
+ * Capable of running Babel, Typescript compiler and modern ES6+ modules natively.
  * Sourcemaps.
- * Most of ES6 functionality, still work in progress, see https://github.com/dop251/goja/milestone/1?closed=1
 
 Known incompatibilities and caveats
 -----------------------------------
@@ -285,6 +283,36 @@ func TestInterrupt(t *testing.T) {
     }
     // err is of type *InterruptError and its Value() method returns whatever has been passed to vm.Interrupt()
 }
+```
+
+ES6 Modules
+-----------
+
+```go
+vm := goja.New()
+cache := map[string]*goja.ModuleProgram{}
+vm.SetModuleResolver(func(referencingModule, specifier string) (*goja.ModuleProgram, error) {
+    if mp, ok := cache[specifier]; ok {
+        return mp, nil
+    }
+    mp, err := goja.CompileModule(specifier, `export let count = 0; export function inc() { count++; }`)
+    if err != nil {
+        return nil, err
+    }
+    cache[specifier] = mp
+    return mp, nil
+})
+
+ns, err := vm.RunModuleString("main.js", `
+    import { count, inc } from "./counter.js";
+    inc();
+    export const result = count;
+`)
+if err != nil {
+    panic(err)
+}
+fmt.Println(ns.Get("result").Export())
+// Output: 1
 ```
 
 NodeJS Compatibility

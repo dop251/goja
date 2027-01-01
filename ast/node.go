@@ -512,6 +512,47 @@ type (
 	ClassDeclaration struct {
 		Class *ClassLiteral
 	}
+
+	ImportSpecifier struct {
+		Imported      unistring.String
+		ImportedIdx   file.Idx
+		ImportedIsStr bool
+		Local         *Identifier
+	}
+
+	ImportDeclaration struct {
+		Import           file.Idx
+		DefaultBinding   *Identifier
+		NamespaceBinding *Identifier
+		NamedImports     []*ImportSpecifier
+		From             *StringLiteral
+		End              file.Idx
+	}
+
+	ExportSpecifier struct {
+		Local         unistring.String
+		LocalIdx      file.Idx
+		LocalIsStr    bool
+		LocalIsIdRef  bool
+		Exported      unistring.String
+		ExportedIdx   file.Idx
+		ExportedIsStr bool
+	}
+
+	ExportDeclaration struct {
+		Export         file.Idx
+		Default        bool
+		All            bool
+		Namespace      unistring.String
+		NamespaceIdx   file.Idx
+		NamespaceIsStr bool
+		HasNamespace   bool
+		NamedExports   []*ExportSpecifier
+		From           *StringLiteral
+		Declaration    Statement
+		Expression     Expression
+		End            file.Idx
+	}
 )
 
 // _statementNode
@@ -540,6 +581,8 @@ func (*WithStatement) _statementNode()       {}
 func (*LexicalDeclaration) _statementNode()  {}
 func (*FunctionDeclaration) _statementNode() {}
 func (*ClassDeclaration) _statementNode()    {}
+func (*ImportDeclaration) _statementNode()   {}
+func (*ExportDeclaration) _statementNode()   {}
 
 // =========== //
 // Declaration //
@@ -659,6 +702,8 @@ type Program struct {
 	DeclarationList []*VariableDeclaration
 
 	File *file.File
+
+	IsModule bool
 }
 
 // ==== //
@@ -728,6 +773,8 @@ func (self *WithStatement) Idx0() file.Idx       { return self.With }
 func (self *LexicalDeclaration) Idx0() file.Idx  { return self.Idx }
 func (self *FunctionDeclaration) Idx0() file.Idx { return self.Function.Idx0() }
 func (self *ClassDeclaration) Idx0() file.Idx    { return self.Class.Idx0() }
+func (self *ImportDeclaration) Idx0() file.Idx   { return self.Import }
+func (self *ExportDeclaration) Idx0() file.Idx   { return self.Export }
 func (self *Binding) Idx0() file.Idx             { return self.Target.Idx0() }
 
 func (self *ForLoopInitializerExpression) Idx0() file.Idx  { return self.Expression.Idx0() }
@@ -844,6 +891,8 @@ func (self *WithStatement) Idx1() file.Idx       { return self.Body.Idx1() }
 func (self *LexicalDeclaration) Idx1() file.Idx  { return self.List[len(self.List)-1].Idx1() }
 func (self *FunctionDeclaration) Idx1() file.Idx { return self.Function.Idx1() }
 func (self *ClassDeclaration) Idx1() file.Idx    { return self.Class.Idx1() }
+func (self *ImportDeclaration) Idx1() file.Idx   { return self.End }
+func (self *ExportDeclaration) Idx1() file.Idx   { return self.End }
 func (self *Binding) Idx1() file.Idx {
 	if self.Initializer != nil {
 		return self.Initializer.Idx1()

@@ -211,6 +211,9 @@ type Runtime struct {
 	promiseRejectionTracker PromiseRejectionTracker
 	asyncContextTracker     AsyncContextTracker
 
+	moduleResolver  ModuleResolver
+	moduleInstances map[*ModuleProgram]*moduleInstance
+
 	// Stack for tracking objects currently being converted to string
 	// to detect and handle circular references
 	toStringStack []*Object
@@ -1514,6 +1517,14 @@ func compile(name, src string, strict, inGlobal bool, evalVm *vm, parserOptions 
 }
 
 func compileAST(prg *js_ast.Program, strict, inGlobal bool, evalVm *vm) (p *Program, err error) {
+	if prg.IsModule {
+		return nil, &CompilerSyntaxError{
+			CompilerError: CompilerError{
+				File:    prg.File,
+				Message: "Cannot compile a module AST as a script; use CompileModuleAST",
+			},
+		}
+	}
 	c := newCompiler()
 
 	defer func() {

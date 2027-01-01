@@ -211,6 +211,10 @@ func (self *_parser) parseMaybeAsyncFunction(declaration bool) *ast.FunctionLite
 }
 
 func (self *_parser) parseFunction(declaration, async bool, start file.Idx) *ast.FunctionLiteral {
+	return self.parseFunctionWithOptionalName(declaration, async, false, start)
+}
+
+func (self *_parser) parseFunctionWithOptionalName(declaration, async, allowAnonymous bool, start file.Idx) *ast.FunctionLiteral {
 
 	node := &ast.FunctionLiteral{
 		Function: start,
@@ -242,7 +246,7 @@ func (self *_parser) parseFunction(declaration, async bool, start file.Idx) *ast
 	var name *ast.Identifier
 	if self.token == token.IDENTIFIER {
 		name = self.parseIdentifier()
-	} else if declaration {
+	} else if declaration && !allowAnonymous {
 		// Use expect error handling
 		self.expect(token.IDENTIFIER)
 	}
@@ -324,6 +328,10 @@ func (self *_parser) parseFieldInitializer() ast.Expression {
 }
 
 func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
+	return self.parseClassWithOptionalName(declaration, false)
+}
+
+func (self *_parser) parseClassWithOptionalName(declaration, allowAnonymous bool) *ast.ClassLiteral {
 	self.enterNesting()
 	defer self.leaveNesting()
 	if declaration && !self.scope.allowLet && self.token == token.CLASS {
@@ -338,7 +346,7 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 	var name *ast.Identifier
 	if self.token == token.IDENTIFIER {
 		name = self.parseIdentifier()
-	} else if declaration {
+	} else if declaration && !allowAnonymous {
 		// Use expect error handling
 		self.expect(token.IDENTIFIER)
 	}
@@ -950,10 +958,17 @@ func (self *_parser) parseSourceElements() (body []ast.Statement) {
 }
 
 func (self *_parser) parseProgram() *ast.Program {
+	var body []ast.Statement
+	if self.opts.isModule {
+		body = self.parseModuleItems()
+	} else {
+		body = self.parseSourceElements()
+	}
 	prg := &ast.Program{
-		Body:            self.parseSourceElements(),
+		Body:            body,
 		DeclarationList: self.scope.declarationList,
 		File:            self.file,
+		IsModule:        self.opts.isModule,
 	}
 	self.file.SetSourceMap(self.parseSourceMap())
 	return prg

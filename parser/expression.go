@@ -400,7 +400,7 @@ func (self *_parser) isBindingId(tok token.Token) bool {
 	}
 
 	if tok == token.AWAIT {
-		return !self.scope.allowAwait
+		return !self.scope.allowAwait && !self.opts.isModule
 	}
 	if tok == token.YIELD {
 		return !self.scope.allowYield
