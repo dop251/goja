@@ -3,6 +3,7 @@ package goja
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"unsafe"
@@ -7515,4 +7516,22 @@ func TestForInOfVarConflict(t *testing.T) {
 	})(0, [0]);
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestSyntaxErrorInDeadCodeFunction(t *testing.T) {
+	// The code before the dead branch must be longer than the code of the function with the error.
+	prefix := "var a = 0;" + strings.Repeat("a = a + 1;", 50)
+	const fn = "(function() { let x; let x; });"
+	for _, src := range []string{
+		"if (false) { " + fn + " }",
+		"if (true) {} else { " + fn + " }",
+		"while (false) { " + fn + " }",
+		"for (; false;) { " + fn + " }",
+		"L: { a; break L; " + fn + " }",
+	} {
+		_, err := Compile("", prefix+src, false)
+		if _, ok := err.(*CompilerSyntaxError); !ok {
+			t.Errorf("%s: expected syntax error, got %v", src, err)
+		}
+	}
 }

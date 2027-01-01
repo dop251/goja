@@ -1389,11 +1389,13 @@ func (c *compiler) checkIdentifierLName(name unistring.String, offset int) {
 func (c *compiler) enterDummyMode() (leaveFunc func()) {
 	if !c.dummyMode {
 		c.dummyMode = true
-		pos := len(c.p.code)
-		srcMapLen := len(c.p.srcMap)
+		// If leaveFunc is deferred and a nested function has a syntax error, c.p is still the nested program.
+		p := c.p
+		pos := len(p.code)
+		srcMapLen := len(p.srcMap)
 		return func() {
-			c.p.code = c.p.code[:pos]
-			c.p.srcMap = c.p.srcMap[:srcMapLen]
+			p.code = p.code[:pos]
+			p.srcMap = p.srcMap[:srcMapLen]
 			c.dummyMode = false
 		}
 	}
