@@ -283,7 +283,7 @@ func TestInterrupt(t *testing.T) {
     if err == nil {
         t.Fatal("Err is nil")
     }
-    // err is of type *InterruptError and its Value() method returns whatever has been passed to vm.Interrupt()
+    // err is of type *InterruptedError and its Value() method returns whatever has been passed to vm.Interrupt()
 }
 ```
 
