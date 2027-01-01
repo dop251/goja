@@ -31,6 +31,16 @@ func setArrayValues(a *arrayObject, values []Value) *arrayObject {
 	return a
 }
 
+// checkReplaceableArray returns obj as an *arrayObject if setArrayValues() can be used on it instead of
+// CreateDataProperty() for each value followed by setting the length. This includes arrays with holes, such as
+// the ones returned by arraySpeciesCreate().
+func checkReplaceableArray(obj *Object) *arrayObject {
+	if a, ok := obj.self.(*arrayObject); ok && a.propValueCount == 0 && a.extensible && a.lenWritable {
+		return a
+	}
+	return nil
+}
+
 func setArrayLength(a *arrayObject, l int64) *arrayObject {
 	a.setOwnStr("length", intToValue(l), true)
 	return a
@@ -351,7 +361,7 @@ func (r *Runtime) arrayproto_slice(call FunctionCall) Value {
 
 	a := arraySpeciesCreate(o, count)
 	if src := r.checkStdArrayObjLen(o, length); src != nil {
-		if dst := r.checkStdArrayObjWithProto(a); dst != nil {
+		if dst := checkReplaceableArray(a); dst != nil {
 			values := make([]Value, count)
 			copy(values, src.values[start:])
 			setArrayValues(dst, values)
@@ -462,8 +472,10 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 	a := arraySpeciesCreate(o, actualDeleteCount)
 	// Any other kind of object, such as a Proxy, can run code that changes o when a property is set.
 	if _, isArr := a.self.(*arrayObject); isArr && a != o {
-		if src := r.checkStdArrayObjLen(o, length); src != nil && src.lenWritable {
-			if dst := r.checkStdArrayObjWithProto(a); dst != nil {
+		if src := r.checkStdArrayObjLen(o, length); src != nil && src.lenWritable &&
+			(itemCount <= actualDeleteCount || src.extensible && !mayInterceptIdxSet(src.prototype)) {
+
+			if dst := checkReplaceableArray(a); dst != nil {
 				values := make([]Value, actualDeleteCount)
 				copy(values, src.values[actualStart:])
 				setArrayValues(dst, values)
@@ -487,7 +499,7 @@ func (r *Runtime) arrayproto_splice(call FunctionCall) Value {
 					values = src.values[:newLength]
 					copy(values[actualStart+itemCount:], values[actualStart+actualDeleteCount:length])
 				} else {
-					values = make([]Value, newLength)
+					values = make([]Value, newLength, growCap(int(newLength), len(src.values), cap(src.values)))
 					copy(values, src.values[:actualStart])
 					copy(values[actualStart+itemCount:], src.values[actualStart+actualDeleteCount:])
 				}
@@ -559,12 +571,12 @@ func (r *Runtime) arrayproto_unshift(call FunctionCall) Value {
 		if newSize >= maxInt {
 			panic(r.NewTypeError("Invalid array length"))
 		}
-		if arr := r.checkStdArrayObjWithProto(o); arr != nil && arr.lenWritable && newSize < math.MaxUint32 {
+		if arr := r.checkStdArrayObjWithProto(o); arr != nil && arr.extensible && arr.lenWritable && newSize < math.MaxUint32 {
 			if int64(cap(arr.values)) >= newSize {
 				arr.values = arr.values[:newSize]
 				copy(arr.values[argCount:], arr.values[:length])
 			} else {
-				values := make([]Value, newSize)
+				values := make([]Value, newSize, growCap(int(newSize), len(arr.values), cap(arr.values)))
 				copy(values[argCount:], arr.values)
 				arr.values = values
 			}
@@ -1034,9 +1046,8 @@ func (r *Runtime) arrayproto_shift(call FunctionCall) Value {
 			return _undefined
 		}
 		first := a.values[0]
-		copy(a.values, a.values[1:])
-		a.values[len(a.values)-1] = nil
-		a.values = a.values[:len(a.values)-1]
+		a.values[0] = nil
+		a.values = a.values[1:]
 		a.length--
 		a.objCount--
 		a.lenValue = nil
@@ -1470,23 +1481,45 @@ func (r *Runtime) checkStdArrayObjLen(obj *Object, length int64) *arrayObject {
 }
 
 func (r *Runtime) checkStdArrayObjWithProto(obj *Object) *arrayObject {
-	if arr := r.checkStdArrayObj(obj); arr != nil {
-		if arr.prototype == nil {
-			return arr
-		}
-		if p1, ok := arr.prototype.self.(*arrayObject); ok && p1.propValueCount == 0 {
-			if p1.prototype == nil {
-				return arr
-			}
-			if p2, ok := p1.prototype.self.(*baseObject); ok && p2.prototype == nil {
-				p2.ensurePropOrder()
-				if p2.idxPropCount == 0 {
-					return arr
-				}
-			}
-		}
+	if arr := r.checkStdArrayObj(obj); arr != nil && !mayInterceptIdxSet(arr.prototype) {
+		return arr
 	}
 	return nil
+}
+
+// mayInterceptIdxSet reports whether setting a new integer-indexed property of an object with the given
+// prototype could be affected by the prototype chain, i.e. by an accessor or a read-only property.
+// Only short chains are checked (enough for a subclass of a subclass of Array). It returns true for longer ones,
+// because walking them could take longer than the fast path saves.
+func mayInterceptIdxSet(proto *Object) bool {
+	for depth := 0; proto != nil; depth++ {
+		if depth == 4 {
+			return true
+		}
+		var o *baseObject
+		switch p := proto.self.(type) {
+		case *arrayObject:
+			if p.propValueCount != 0 {
+				return true
+			}
+			proto = p.prototype
+			continue
+		case *baseObject:
+			o = p
+		case *templatedObject:
+			o = &p.baseObject
+		case *templatedArrayObject:
+			o = &p.baseObject
+		default:
+			return true
+		}
+		o.ensurePropOrder()
+		if o.idxPropCount != 0 {
+			return true
+		}
+		proto = proto.self.proto()
+	}
+	return false
 }
 
 func (r *Runtime) checkStdArray(v Value) *arrayObject {
@@ -1578,9 +1611,10 @@ func (r *Runtime) array_from(call FunctionCall) Value {
 		}
 		if mapFn == nil && ctor == nil {
 			if a := r.checkStdArrayObjWithProto(arr); a != nil {
-				values := make([]Value, l)
+				// The length can be anything, so do not allocate all of it before reading the values.
+				values := make([]Value, 0, min(l, 4096))
 				for k := int64(0); k < l; k++ {
-					values[k] = nilSafe(arrayLike.self.getIdx(valueInt(k), nil))
+					values = append(values, nilSafe(arrayLike.self.getIdx(valueInt(k), nil)))
 				}
 				setArrayValues(a, values)
 				return arr

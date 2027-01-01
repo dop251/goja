@@ -3,6 +3,7 @@ package goja
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"unsafe"
@@ -1718,6 +1719,41 @@ func TestPrefixIncDot(t *testing.T) {
 	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("43First!43"), t)
+}
+
+func TestIncDecNonIntOperand(t *testing.T) {
+	const SCRIPT = `
+	let s = "1";
+	s++;
+	assert(Number.isSafeInteger(s), "string++");
+	assert.sameValue(new Map([[2, "two"]]).get(s), "two", "string++ as a Map key");
+
+	s = "3";
+	s--;
+	assert(Number.isSafeInteger(s), "string--");
+	assert.sameValue(new Set([2, s]).size, 1, "string-- as a Set value");
+
+	let z = -0;
+	z++;
+	assert(Number.isSafeInteger(z), "-0++");
+
+	z = -0;
+	z--;
+	assert(Number.isSafeInteger(z), "-0--");
+
+	const o = {x: "1"};
+	o.x++;
+	assert(Number.isSafeInteger(o.x), "string property++");
+
+	let f = 0.5;
+	f++;
+	assert.sameValue(f, 1.5, "0.5++");
+
+	let u;
+	u++;
+	assert.sameValue(u, NaN, "undefined++");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestPostDecObj(t *testing.T) {
@@ -7488,6 +7524,51 @@ func TestDummyModeNoScopeSideEffects(t *testing.T) {
 	checkStashless("f", `function f(a) { if (false) { eval("x"); } return a; }`)
 	checkStashless("g", `function g() { if (false) { arguments; } return 1; }`)
 	checkStashless("h", `function h() { if (false) { (() => a); } var a = 1; return a; }`)
+}
+
+func TestForInOfVarConflict(t *testing.T) {
+	const SCRIPT = `
+	for (const src of [
+		"{ let i; for (var i of []); }",
+		"{ const i = 0; for (var i in {}); }",
+		"for (let i = 0; i < 2; i++) { for (var i of []); }",
+		"for (let i of [1]) for (var i in {});",
+		"switch (1) { case 1: class i {} default: for (var i of []); }",
+	]) {
+		assert.throws(SyntaxError, () => Function(src), src);
+	}
+	for (var i of [1]) {
+		for (var i in {a: 1}) {
+			let i = 2;
+			assert.sameValue(i, 2);
+		}
+	}
+	assert.sameValue(i, "a");
+	(function(i, [j]) {
+		for (var i of [1]);
+		for (var j of [2]);
+		assert.sameValue(i + j, 3);
+	})(0, [0]);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestSyntaxErrorInDeadCodeFunction(t *testing.T) {
+	// The code before the dead branch must be longer than the code of the function with the error.
+	prefix := "var a = 0;" + strings.Repeat("a = a + 1;", 50)
+	const fn = "(function() { let x; let x; });"
+	for _, src := range []string{
+		"if (false) { " + fn + " }",
+		"if (true) {} else { " + fn + " }",
+		"while (false) { " + fn + " }",
+		"for (; false;) { " + fn + " }",
+		"L: { a; break L; " + fn + " }",
+	} {
+		_, err := Compile("", prefix+src, false)
+		if _, ok := err.(*CompilerSyntaxError); !ok {
+			t.Errorf("%s: expected syntax error, got %v", src, err)
+		}
+	}
 }
 
 func TestObjectRestTrailingCommaSyntaxError(t *testing.T) {

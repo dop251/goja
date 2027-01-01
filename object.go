@@ -61,8 +61,6 @@ type Object struct {
 type iterNextFunc func() (propIterItem, iterNextFunc)
 
 type PropertyDescriptor struct {
-	jsDescriptor *Object
-
 	Value Value
 
 	Writable, Configurable, Enumerable Flag
@@ -87,13 +85,9 @@ func (p *PropertyDescriptor) IsGeneric() bool {
 	return !p.IsAccessor() && !p.IsData()
 }
 
-func (p *PropertyDescriptor) toValue(r *Runtime) Value {
-	if p.jsDescriptor != nil {
-		return p.jsDescriptor
-	}
-	if p.Empty() {
-		return _undefined
-	}
+// fromPropertyDescriptor implements FromPropertyDescriptor (https://tc39.es/ecma262/#sec-frompropertydescriptor).
+// It always creates a new ordinary object, even for an empty descriptor.
+func (p *PropertyDescriptor) fromPropertyDescriptor(r *Runtime) *Object {
 	o := r.NewObject()
 	s := o.self
 
@@ -105,6 +99,13 @@ func (p *PropertyDescriptor) toValue(r *Runtime) Value {
 		s._putProp("writable", valueBool(p.Writable.Bool()), true, true, true)
 	}
 
+	if p.Getter != nil {
+		s._putProp("get", p.Getter, true, true, true)
+	}
+	if p.Setter != nil {
+		s._putProp("set", p.Setter, true, true, true)
+	}
+
 	if p.Enumerable != FLAG_NOT_SET {
 		s._putProp("enumerable", valueBool(p.Enumerable.Bool()), true, true, true)
 	}
@@ -113,14 +114,14 @@ func (p *PropertyDescriptor) toValue(r *Runtime) Value {
 		s._putProp("configurable", valueBool(p.Configurable.Bool()), true, true, true)
 	}
 
-	if p.Getter != nil {
-		s._putProp("get", p.Getter, true, true, true)
-	}
-	if p.Setter != nil {
-		s._putProp("set", p.Setter, true, true, true)
-	}
-
 	return o
+}
+
+func (p *PropertyDescriptor) toValue(r *Runtime) Value {
+	if p.Empty() {
+		return _undefined
+	}
+	return p.fromPropertyDescriptor(r)
 }
 
 func (p *PropertyDescriptor) complete() {

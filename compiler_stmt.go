@@ -374,6 +374,7 @@ func (c *compiler) compileForInto(into ast.ForInto, needResult bool) (enter *ent
 	case *ast.ForIntoVar:
 		switch target := into.Binding.Target.(type) {
 		case *ast.Identifier:
+			c.checkVarConflict(target.Name, int(target.Idx)-1)
 			c.compileIdentifierExpression(target).emitSetter(&c.enumGetExpr, false)
 		case ast.Pattern:
 			c.emit(enumGet)

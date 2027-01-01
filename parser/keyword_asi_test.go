@@ -48,3 +48,28 @@ func TestKeywordMemberContinuations(t *testing.T) {
 		t.Fatalf("newline update must be separate statement: %d", len(program.Body))
 	}
 }
+
+// Contextual keywords can be used as identifiers.
+func TestContextualKeywordASI(t *testing.T) {
+	for _, word := range []string{"async", "await", "let", "static", "of", "get", "yield"} {
+		for _, format := range []string{"var %s\nf()", "x = %s\nf()", "{ x = %s }", "x = %s"} {
+			source := fmt.Sprintf(format, word)
+			if _, err := ParseFile(nil, "contextual-keyword.js", source, 0); err != nil {
+				t.Errorf("%q: %v", source, err)
+			}
+		}
+		source := fmt.Sprintf("x = %s f()", word)
+		if _, err := ParseFile(nil, "contextual-keyword.js", source, 0); err == nil {
+			t.Errorf("unexpectedly accepted %q", source)
+		}
+	}
+	for _, source := range []string{
+		"let\nx = 1",
+		"async function f() { await\nx; for await\n(const x of []); }",
+		"class C { static\nm() {} static\n{} static\nx = 1 }",
+	} {
+		if _, err := ParseFile(nil, "contextual-keyword.js", source, 0); err != nil {
+			t.Errorf("%q: %v", source, err)
+		}
+	}
+}
