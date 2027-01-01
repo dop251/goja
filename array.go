@@ -341,11 +341,34 @@ type arrayPropIter struct {
 
 func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 	for i.idx < len(i.a.values) && i.idx < i.limit {
-		name := asciiString(strconv.Itoa(i.idx))
-		prop := i.a.values[i.idx]
+		idx := i.idx
 		i.idx++
-		if prop != nil {
-			return propIterItem{name: name, value: prop}, i.next
+		if prop := i.a.values[idx]; prop != nil {
+			return propIterItem{name: asciiString(strconv.Itoa(idx)), value: prop}, i.next
+		}
+	}
+
+	return propIterItem{name: stringValueLength, enumerable: _ENUM_FALSE}, i.a.baseObject.iterateStringKeys()
+}
+
+type arrayHolePropIter struct {
+	arrayPropIter
+	// holes lists the indices that were holes when the iteration started.
+	// They must not be visited even if they are filled in during the loop.
+	holes   []int
+	holeIdx int
+}
+
+func (i *arrayHolePropIter) next() (propIterItem, iterNextFunc) {
+	for i.idx < len(i.a.values) && i.idx < i.limit {
+		idx := i.idx
+		i.idx++
+		if i.holeIdx < len(i.holes) && i.holes[i.holeIdx] == idx {
+			i.holeIdx++
+			continue
+		}
+		if prop := i.a.values[idx]; prop != nil {
+			return propIterItem{name: asciiString(strconv.Itoa(idx)), value: prop}, i.next
 		}
 	}
 
@@ -353,9 +376,28 @@ func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 }
 
 func (a *arrayObject) iterateStringKeys() iterNextFunc {
-	return (&arrayPropIter{
-		a:     a,
-		limit: len(a.values),
+	limit := len(a.values)
+	if a.objCount == uint32(limit) {
+		return (&arrayPropIter{
+			a:     a,
+			limit: limit,
+		}).next
+	}
+
+	// Only scan for holes if there are any. Dense arrays without holes
+	// (the common case) take the fast path without any extra work.
+	var holes []int
+	for idx, prop := range a.values {
+		if prop == nil {
+			holes = append(holes, idx)
+		}
+	}
+	return (&arrayHolePropIter{
+		arrayPropIter: arrayPropIter{
+			a:     a,
+			limit: limit,
+		},
+		holes: holes,
 	}).next
 }
 
