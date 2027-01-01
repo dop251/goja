@@ -1147,7 +1147,23 @@ func TestRegexpLegacyOctalEscape(t *testing.T) {
 func TestRegexpNestingDepth(t *testing.T) {
 	testScriptWithTestLib(`
 	assert.throws(SyntaxError, () => new RegExp("(".repeat(1e6) + ")".repeat(1e6)));
+	assert.throws(SyntaxError, () => new RegExp("(".repeat(1e6) + ")".repeat(1e6), "u"));
 	assert.sameValue(new RegExp("(".repeat(1000) + "a" + ")".repeat(1000)).exec("a").length, 1001);
+	assert.sameValue(new RegExp("(".repeat(1000) + "a" + ")".repeat(1000), "u").exec("a").length, 1001);
+	`, _undefined, t)
+}
+
+func TestRegexpUnicodeValidation(t *testing.T) {
+	testScriptWithTestLib(`
+	// Duplicate 'u' flag must throw SyntaxError
+	assert.throws(SyntaxError, () => new RegExp("a", "uu"));
+	// ES2025 modifiers and duplicate named groups in separate alternatives remain valid with /u
+	assert.sameValue(/(?i:a)/u.test("A"), true);
+	assert.sameValue(/(?<a>x)|(?<a>y)/u.exec("y").groups.a, "y");
+	assert.throws(SyntaxError, () => new RegExp("(?i", "u"));
+	assert.throws(SyntaxError, () => new RegExp("(?ii:a)", "u"));
+	assert.throws(SyntaxError, () => new RegExp("(?i-i:a)", "u"));
+	assert.throws(SyntaxError, () => new RegExp("(?-:a)", "u"));
 	`, _undefined, t)
 }
 
