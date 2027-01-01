@@ -253,7 +253,10 @@ func (self *_parser) scan() (tkn token.Token, literal string, parsedLiteral unis
 					token.YIELD,
 					token.RETURN,
 					token.CONTINUE,
-					token.DEBUGGER:
+					token.DEBUGGER,
+					token.LET, // LET, STATIC and AWAIT can be identifiers
+					token.STATIC,
+					token.AWAIT:
 					self.insertSemicolon = true
 					return
 
