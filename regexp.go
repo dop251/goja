@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/dop251/goja/unistring"
@@ -15,7 +16,7 @@ type regexp2MatchCache struct {
 	posMap []int
 }
 
-// Not goroutine-safe. Use regexp2Wrapper.clone()
+// Not goroutine-safe. Use regexp2Wrapper.cloneWithTimeout()
 type regexp2Wrapper struct {
 	rx    *regexp2.Regexp
 	cache *regexp2MatchCache
@@ -28,6 +29,11 @@ type regexpPattern struct {
 	global, ignoreCase, multiline, dotAll, sticky, unicode bool
 
 	regexp2Wrapper *regexp2Wrapper
+
+	// The match timeout the wrapper currently carries, 0 meaning no limit. It is
+	// kept so that withTimeout() can tell whether the runtime asks for a
+	// different one.
+	timeout time.Duration
 }
 
 type regexpResult struct {
@@ -80,11 +86,27 @@ func (p *regexpPattern) clone() *regexpPattern {
 		dotAll:     p.dotAll,
 		sticky:     p.sticky,
 		unicode:    p.unicode,
+		timeout:    p.timeout,
 	}
 	if p.regexp2Wrapper != nil {
-		ret.regexp2Wrapper = p.regexp2Wrapper.clone()
+		ret.regexp2Wrapper = p.regexp2Wrapper.cloneWithTimeout(p.timeout)
 	}
 	return ret
+}
+
+// withTimeout creates a copy of the regexpPattern whose matches are bounded by
+// the given timeout, which is the one of the runtime instantiating the pattern.
+// A non-positive value means no limit, which is the default.
+func (p *regexpPattern) withTimeout(timeout time.Duration) *regexpPattern {
+	if timeout < 0 {
+		timeout = 0
+	}
+	ret := *p
+	ret.timeout = timeout
+	if p.regexp2Wrapper != nil {
+		ret.regexp2Wrapper = p.regexp2Wrapper.cloneWithTimeout(timeout)
+	}
+	return &ret
 }
 
 type regexpObject struct {
@@ -382,10 +404,21 @@ func (r *regexp2Wrapper) findAllSubmatchIndex(s String, start, limit int, sticky
 	return r.findAllSubmatchIndexUTF16(a, start, limit, sticky)
 }
 
-func (r *regexp2Wrapper) clone() *regexp2Wrapper {
-	return &regexp2Wrapper{
-		rx: r.rx,
+// cloneWithTimeout returns a wrapper which can be used concurrently and whose
+// matches are bounded by the given timeout, 0 meaning no limit. A compiled
+// regexp2 expression is immutable apart from MatchTimeout, so a different limit
+// is served by a shallow copy that shares the compiled program, the runner pool
+// and the caches while carrying its own timeout.
+func (r *regexp2Wrapper) cloneWithTimeout(timeout time.Duration) *regexp2Wrapper {
+	if timeout <= 0 {
+		timeout = regexp2.DefaultMatchTimeout
 	}
+	if r.rx.MatchTimeout == timeout {
+		return &regexp2Wrapper{rx: r.rx}
+	}
+	rx := *r.rx
+	rx.MatchTimeout = timeout
+	return &regexp2Wrapper{rx: &rx}
 }
 
 func (r *Runtime) createRegexpGroupsObj(valueArray []Value, groupNames []string) *Object {
