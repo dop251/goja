@@ -2489,12 +2489,24 @@ func (r *Runtime) wrapJSFunc(fn Callable, typ reflect.Type) func(args []reflect.
 		}
 
 		numOut := typ.NumOut()
+		returnsError := numOut > 0 && typ.Out(numOut-1) == reflectTypeError
 		results = make([]reflect.Value, numOut)
 		res, err := fn(_undefined, jsArgs...)
 		if err == nil {
 			if numOut > 0 {
 				v := reflect.New(typ.Out(0)).Elem()
-				err = r.toReflectValue(res, v, &objectExportCtx{})
+				if returnsError {
+					// The conversion can throw too, e.g. in valueOf().
+					var convErr error
+					err = r.runWrapped(func() {
+						convErr = r.toReflectValue(res, v, &objectExportCtx{})
+					})
+					if err == nil {
+						err = convErr
+					}
+				} else {
+					err = r.toReflectValue(res, v, &objectExportCtx{})
+				}
 				if err == nil {
 					results[0] = v
 				}
@@ -2502,7 +2514,7 @@ func (r *Runtime) wrapJSFunc(fn Callable, typ reflect.Type) func(args []reflect.
 		}
 
 		if err != nil {
-			if numOut > 0 && typ.Out(numOut-1) == reflectTypeError {
+			if returnsError {
 				if ex, ok := err.(*Exception); ok {
 					if exo, ok := ex.val.(*Object); ok {
 						if v := exo.self.getStr("value", nil); v != nil {
