@@ -337,15 +337,25 @@ type arrayPropIter struct {
 	a     *arrayObject
 	limit int
 	idx   int
+	// holes lists the indices that were holes when the iteration started.
+	// They must not be visited even if they are filled in during the loop.
+	holes   []int
+	holeIdx int
 }
 
 func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 	for i.idx < len(i.a.values) && i.idx < i.limit {
-		name := asciiString(strconv.Itoa(i.idx))
-		prop := i.a.values[i.idx]
+		idx := i.idx
 		i.idx++
+		if i.holeIdx < len(i.holes) {
+			if i.holes[i.holeIdx] == idx {
+				i.holeIdx++
+				continue
+			}
+		}
+		prop := i.a.values[idx]
 		if prop != nil {
-			return propIterItem{name: name, value: prop}, i.next
+			return propIterItem{name: asciiString(strconv.Itoa(idx)), value: prop}, i.next
 		}
 	}
 
@@ -353,9 +363,16 @@ func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 }
 
 func (a *arrayObject) iterateStringKeys() iterNextFunc {
+	var holes []int
+	for idx, prop := range a.values {
+		if prop == nil {
+			holes = append(holes, idx)
+		}
+	}
 	return (&arrayPropIter{
 		a:     a,
 		limit: len(a.values),
+		holes: holes,
 	}).next
 }
 

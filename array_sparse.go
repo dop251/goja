@@ -252,17 +252,21 @@ func (a *sparseArrayObject) setForeignIdx(name valueInt, val, receiver Value, th
 }
 
 type sparseArrayPropIter struct {
-	a   *sparseArrayObject
-	idx int
+	a     *sparseArrayObject
+	items []sparseArrayItem
+	idx   int
 }
 
 func (i *sparseArrayPropIter) next() (propIterItem, iterNextFunc) {
-	for i.idx < len(i.a.items) {
-		name := asciiString(strconv.Itoa(int(i.a.items[i.idx].idx)))
-		prop := i.a.items[i.idx].value
+	for i.idx < len(i.items) {
+		item := i.items[i.idx]
 		i.idx++
+		// The key list is snapshotted at the start of the iteration, so keys
+		// added during the loop are not visited. Keys removed during the loop
+		// must not be visited either, hence the lookup on the live object.
+		prop := i.a._getIdx(item.idx)
 		if prop != nil {
-			return propIterItem{name: name, value: prop}, i.next
+			return propIterItem{name: asciiString(strconv.Itoa(int(item.idx))), value: prop}, i.next
 		}
 	}
 
@@ -270,8 +274,15 @@ func (i *sparseArrayPropIter) next() (propIterItem, iterNextFunc) {
 }
 
 func (a *sparseArrayObject) iterateStringKeys() iterNextFunc {
+	var items []sparseArrayItem
+	for _, item := range a.items {
+		if item.value != nil {
+			items = append(items, sparseArrayItem{idx: item.idx})
+		}
+	}
 	return (&sparseArrayPropIter{
-		a: a,
+		a:     a,
+		items: items,
 	}).next
 }
 

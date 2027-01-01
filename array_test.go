@@ -535,3 +535,43 @@ func TestArrayLengthChangingOptimizationsWithNonWritableLength(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestArrayForInHoleFilledDuringLoop(t *testing.T) {
+	const SCRIPT = `
+	const a = [1, 2, 3];
+	delete a[1];
+	const keys = [];
+	for (const k in a) {
+		if (k === "0") a[1] = "x";
+		keys.push(k);
+	}
+	if (keys.join(",") !== "0,2") {
+		throw new Error("dense: got " + keys.join(","));
+	}
+
+	// sparse array
+	const b = [];
+	b[0] = 1;
+	b[10000] = 3;
+	const keys2 = [];
+	for (const k in b) {
+		if (k === "0") b[5000] = "x";
+		keys2.push(k);
+	}
+	if (keys2.join(",") !== "0,10000") {
+		throw new Error("sparse: got " + keys2.join(","));
+	}
+
+	// a key removed during the loop must not be visited
+	const c = [1, 2, 3];
+	const keys3 = [];
+	for (const k in c) {
+		if (k === "0") delete c[2];
+		keys3.push(k);
+	}
+	if (keys3.join(",") !== "0,1") {
+		throw new Error("removed: got " + keys3.join(","));
+	}
+	`
+	testScript(SCRIPT, _undefined, t)
+}
