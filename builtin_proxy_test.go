@@ -513,6 +513,46 @@ func TestProxy_proxy_defineProperty(t *testing.T) {
 	testScript(SCRIPT, asciiString("321tset"), t)
 }
 
+func TestProxy_proxy_defineProperty_descriptorCopy(t *testing.T) {
+	const SCRIPT = `
+	(function() {
+		function check(define) {
+			var descriptor = { configurable: true, enumerable: true, writable: true, value: 1, extra: 2 };
+			var seen;
+			var proxy = new Proxy({}, {
+				defineProperty: function(target, key, desc) {
+					seen = desc;
+					desc.value = 99;
+					return true;
+				}
+			});
+			define(proxy, "x", descriptor);
+			return [Object.keys(seen).join(","), seen === descriptor, seen.extra, descriptor.value];
+		}
+
+		var expected = ["value,writable,enumerable,configurable", false, undefined, 1];
+		var actual = [check(Object.defineProperty), check(Reflect.defineProperty)];
+
+		var emptyDescriptor = {};
+		var emptySeen;
+		var emptyProxy = new Proxy({}, {
+			defineProperty: function(target, key, desc) {
+				emptySeen = desc;
+				return true;
+			}
+		});
+		Reflect.defineProperty(emptyProxy, "x", emptyDescriptor);
+
+		assert(deepEqual(actual, [expected, expected]));
+		assert.sameValue(Object.keys(emptySeen).length, 0);
+		assert.sameValue(emptySeen === emptyDescriptor, false);
+	})();
+	undefined;
+	`
+
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
 func TestProxy_native_proxy_defineProperty(t *testing.T) {
 	const SCRIPT = `
 	Object.defineProperty(proxy, "foo", {
