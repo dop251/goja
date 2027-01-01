@@ -524,6 +524,38 @@ func TestUnicodeStringToIntegerAndFloat(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestStringObjectOwnPropIdxBeyondLength(t *testing.T) {
+	const SCRIPT = `
+	var s = new String('ab');
+	Object.defineProperty(s, 2, {value: 'Y', writable: true, enumerable: true, configurable: true});
+	var d = Object.getOwnPropertyDescriptor(s, 2);
+	assert.sameValue(d.value, 'Y');
+	assert.sameValue(d.writable, true);
+	assert.sameValue(d.enumerable, true);
+	assert.sameValue(d.configurable, true);
+	assert.sameValue(s.propertyIsEnumerable(2), true);
+	assert.sameValue(Reflect.getOwnPropertyDescriptor(s, 2).value, 'Y');
+	assert.sameValue(Object.getOwnPropertyDescriptor(s, 3), undefined);
+	var d1 = Object.getOwnPropertyDescriptor(s, 1);
+	assert.sameValue(d1.value, 'b');
+	assert.sameValue(d1.writable, false);
+	var captured;
+	var p = new String('ab');
+	Object.defineProperty(p, 2, {
+		set: function(v) {
+			captured = v;
+		},
+		enumerable: true,
+		configurable: true
+	});
+	var o = Object.create(p);
+	o[2] = 'Z';
+	assert.sameValue(captured, 'Z');
+	assert.sameValue(o.hasOwnProperty(2), false);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func BenchmarkASCIIConcat(b *testing.B) {
 	vm := New()
 
