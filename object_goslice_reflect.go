@@ -18,7 +18,7 @@ func (o *objectGoSliceReflect) init() {
 
 func (o *objectGoSliceReflect) _putIdx(idx int, v Value, throw bool) bool {
 	if idx >= o.fieldsValue.Len() {
-		if !o.checkGoSliceGrow(idx, o.lenWritable, throw) {
+		if !checkGoSliceGrow(&o.baseObject, idx, o.lenWritable, throw) {
 			return false
 		}
 		o.grow(idx + 1)
@@ -63,7 +63,7 @@ func (o *objectGoSliceReflect) shrink(size int) {
 
 func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
 	curLen := o.fieldsValue.Len()
-	newLen, ok := o.checkGoSliceLength(curLen, v, o.lenWritable, throw)
+	newLen, ok := checkGoSliceLength(&o.baseObject, curLen, v, o.lenWritable, throw)
 	if !ok {
 		return false
 	}
@@ -77,7 +77,7 @@ func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
 
 func (o *objectGoSliceReflect) setOwnStr(name unistring.String, val Value, throw bool) bool {
 	if name == "length" {
-		if !o.val.runtime.checkLengthWritable(o.lenWritable, throw) {
+		if !checkGoSliceLengthWritable(o.val.runtime, o.lenWritable, throw) {
 			return false
 		}
 		return o.putLength(o.val.runtime.toLengthUint32(val), throw)
