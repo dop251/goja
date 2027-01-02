@@ -4610,8 +4610,58 @@ func (d *bindVars) exec(vm *vm) {
 	vm.pc++
 }
 
+// canBindBlockFunc returns true if a non-strict eval() called from the current context should create a var binding for
+// a function declared in one of the blocks of its code (B.3.2.3).
+func (vm *vm) canBindBlockFunc(name unistring.String) bool {
+	for s := vm.stash; s != nil; s = s.outer {
+		if idx, exists := s.names[name]; exists && idx&maskVar == 0 {
+			return false
+		}
+		if s.isVariable() {
+			return true
+		}
+	}
+	return vm.canBindBlockFuncGlobal(name)
+}
+
+func (vm *vm) canBindBlockFuncGlobal(name unistring.String) bool {
+	if _, exists := vm.r.global.stash.names[name]; exists {
+		return false
+	}
+	o := vm.r.globalObject.self
+	return o.hasOwnPropertyStr(name) || o.isExtensible()
+}
+
+// storeVarP stores the value in a var binding of the code that is not a part of the current Program, or in a global
+// variable. Any lexical bindings are skipped.
+type storeVarP unistring.String
+
+func (n storeVarP) exec(vm *vm) {
+	name := unistring.String(n)
+	v := vm.stack[vm.sp-1]
+	vm.sp--
+	vm.pc++
+	for s := vm.stash; s != nil; s = s.outer {
+		if s.isVariable() {
+			if idx, exists := s.names[name]; exists && idx&maskVar != 0 {
+				s.values[idx&^maskTyp] = v
+			}
+			return
+		}
+	}
+	if _, exists := vm.r.global.stash.names[name]; exists {
+		return
+	}
+	if o := vm.r.globalObject.self; o.hasOwnPropertyStr(name) {
+		o.setOwnStr(name, v, false)
+	}
+}
+
 type bindGlobal struct {
 	vars, funcs, lets, consts []unistring.String
+
+	// functions declared in blocks that also create a var binding, if it does not cause a conflict
+	blockFuncs []unistring.String
 
 	deletable bool
 }
@@ -4631,6 +4681,11 @@ func (b *bindGlobal) exec(vm *vm) {
 	}
 	vm.createGlobalFuncBindings(b.funcs, b.deletable)
 	vm.createGlobalVarBindings(b.vars, b.deletable)
+	for i, name := range b.blockFuncs {
+		if vm.canBindBlockFuncGlobal(name) {
+			vm.createGlobalVarBindings(b.blockFuncs[i:i+1], b.deletable)
+		}
+	}
 	vm.pc++
 }
 

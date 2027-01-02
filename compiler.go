@@ -91,6 +91,9 @@ type compiler struct {
 
 	stringCache map[unistring.String]Value
 	dummyMode   bool
+
+	// functions declared in blocks that also update a var binding when evaluated
+	blockFuncs map[*ast.FunctionDeclaration]struct{}
 }
 
 type binding struct {
@@ -1000,12 +1003,27 @@ func (c *compiler) compile(in *ast.Program, strict, inGlobal bool, evalVm *vm) {
 	for i, b := range scope.bindings {
 		vars[i] = b.name
 	}
-	if len(vars) > 0 && !ownVarScope && ownLexScope {
+	var blockFuncs []unistring.String
+	if !strict {
+		c.bindBlockFunctions(in.Body, func(name unistring.String) bool {
+			if eval && !evalVm.canBindBlockFunc(name) {
+				return false
+			}
+			if eval && !inGlobal {
+				vars = append(vars, name)
+			} else {
+				blockFuncs = append(blockFuncs, name)
+			}
+			return true
+		})
+	}
+	if (len(vars) > 0 || len(blockFuncs) > 0) && !ownVarScope && ownLexScope {
 		if inGlobal {
 			c.emit(&bindGlobal{
-				vars:      vars[numFuncs:],
-				funcs:     vars[:numFuncs],
-				deletable: eval,
+				vars:       vars[numFuncs:],
+				funcs:      vars[:numFuncs],
+				blockFuncs: blockFuncs,
+				deletable:  eval,
 			})
 		} else {
 			c.emit(&bindVars{names: vars, deletable: eval})
@@ -1023,7 +1041,7 @@ func (c *compiler) compile(in *ast.Program, strict, inGlobal bool, evalVm *vm) {
 			c.emit(enter)
 		}
 	}
-	if len(scope.bindings) > 0 && !ownLexScope {
+	if (len(scope.bindings) > 0 || len(blockFuncs) > 0) && !ownLexScope {
 		var lets, consts []unistring.String
 		for _, b := range c.scope.bindings[numFuncs+numVars:] {
 			if b.isConst {
@@ -1033,10 +1051,11 @@ func (c *compiler) compile(in *ast.Program, strict, inGlobal bool, evalVm *vm) {
 			}
 		}
 		c.emit(&bindGlobal{
-			vars:   vars[numFuncs:],
-			funcs:  vars[:numFuncs],
-			lets:   lets,
-			consts: consts,
+			vars:       vars[numFuncs:],
+			funcs:      vars[:numFuncs],
+			blockFuncs: blockFuncs,
+			lets:       lets,
+			consts:     consts,
 		})
 	}
 	if !inGlobal || ownVarScope {
@@ -1083,6 +1102,201 @@ func (c *compiler) extractFunctions(list []ast.Statement) (funcs []*ast.Function
 		funcs = append(funcs, decl)
 	}
 	return
+}
+
+// blockFunctionFinder finds the functions declared in blocks, in switch statements and as bodies of 'if' statements
+// for which a var binding is also created in the function, script or eval code that contains them (Annex B.3.2).
+type blockFunctionFinder struct {
+	c      *compiler
+	scopes []declaredNames
+	found  []*ast.FunctionDeclaration
+}
+
+// declaredNames is a set of lexically declared names. It is only populated if there is a function to check.
+type declaredNames struct {
+	list     []ast.Statement
+	topLevel bool // functions in the list are not lexical declarations
+	cases    []*ast.CaseStatement
+	lexical  *ast.LexicalDeclaration
+	target   ast.BindingTarget
+
+	names map[unistring.String]struct{}
+}
+
+func (d *declaredNames) has(c *compiler, name unistring.String) bool {
+	if d.names == nil {
+		d.names = make(map[unistring.String]struct{})
+		d.addList(c, d.list)
+		for _, s := range d.cases {
+			d.addList(c, s.Consequent)
+		}
+		if d.lexical != nil {
+			d.addLexical(c, d.lexical)
+		}
+		if d.target != nil {
+			d.addTarget(c, d.target)
+		}
+	}
+	_, exists := d.names[name]
+	return exists
+}
+
+func (d *declaredNames) addTarget(c *compiler, target ast.Expression) {
+	c.createBindings(target, func(name unistring.String, _ int) {
+		d.names[name] = struct{}{}
+	})
+}
+
+func (d *declaredNames) addLexical(c *compiler, decl *ast.LexicalDeclaration) {
+	for _, b := range decl.List {
+		d.addTarget(c, b.Target)
+	}
+}
+
+func (d *declaredNames) addList(c *compiler, list []ast.Statement) {
+	for _, st := range list {
+		switch st := st.(type) {
+		case *ast.LexicalDeclaration:
+			d.addLexical(c, st)
+		case *ast.ClassDeclaration:
+			d.names[st.Class.Name.Name] = struct{}{}
+		}
+	}
+	if !d.topLevel {
+		for _, decl := range c.extractFunctions(list) {
+			d.names[decl.Function.Name.Name] = struct{}{}
+		}
+	}
+}
+
+func (f *blockFunctionFinder) visitInScope(scope declaredNames, list ...ast.Statement) {
+	f.scopes = append(f.scopes, scope)
+	for _, st := range list {
+		f.visit(st, !scope.topLevel)
+	}
+	f.scopes = f.scopes[:len(f.scopes)-1]
+}
+
+func (f *blockFunctionFinder) visitFunction(decl *ast.FunctionDeclaration) {
+	if decl.Function.Async || decl.Function.Generator {
+		return
+	}
+	// It must be possible to replace the function with a var statement, i.e. it must not conflict with the
+	// declarations in the outer scopes.
+	for i := range f.scopes[:len(f.scopes)-1] {
+		if f.scopes[i].has(f.c, decl.Function.Name.Name) {
+			return
+		}
+	}
+	f.found = append(f.found, decl)
+}
+
+func (f *blockFunctionFinder) visit(st ast.Statement, inBlock bool) {
+	switch st := st.(type) {
+	case *ast.FunctionDeclaration:
+		if inBlock {
+			f.visitFunction(st)
+		}
+	case *ast.BlockStatement:
+		f.visitInScope(declaredNames{list: st.List}, st.List...)
+	case *ast.IfStatement:
+		f.visitIfBody(st.Consequent)
+		f.visitIfBody(st.Alternate)
+	case *ast.SwitchStatement:
+		f.scopes = append(f.scopes, declaredNames{cases: st.Body})
+		for _, s := range st.Body {
+			for _, st := range s.Consequent {
+				f.visit(st, true)
+			}
+		}
+		f.scopes = f.scopes[:len(f.scopes)-1]
+	case *ast.TryStatement:
+		f.visit(st.Body, false)
+		if st.Catch != nil {
+			if pattern, ok := st.Catch.Parameter.(ast.Pattern); ok {
+				f.visitInScope(declaredNames{target: pattern}, st.Catch.Body)
+			} else {
+				// A simple catch parameter does not conflict with a var (B.3.4)
+				f.visit(st.Catch.Body, false)
+			}
+		}
+		if st.Finally != nil {
+			f.visit(st.Finally, false)
+		}
+	case *ast.ForStatement:
+		if init, ok := st.Initializer.(*ast.ForLoopInitializerLexicalDecl); ok {
+			f.visitInScope(declaredNames{lexical: &init.LexicalDeclaration}, st.Body)
+		} else {
+			f.visit(st.Body, false)
+		}
+	case *ast.ForInStatement:
+		f.visitForInto(st.Into, st.Body)
+	case *ast.ForOfStatement:
+		f.visitForInto(st.Into, st.Body)
+	case *ast.WhileStatement:
+		f.visit(st.Body, false)
+	case *ast.DoWhileStatement:
+		f.visit(st.Body, false)
+	case *ast.WithStatement:
+		f.visit(st.Body, false)
+	case *ast.LabelledStatement:
+		f.visit(st.Statement, false)
+	}
+}
+
+func (f *blockFunctionFinder) visitIfBody(st ast.Statement) {
+	if decl, ok := st.(*ast.FunctionDeclaration); ok {
+		// Same as a block that contains only this function (B.3.3)
+		f.visitInScope(declaredNames{}, decl)
+	} else {
+		f.visit(st, false)
+	}
+}
+
+func (f *blockFunctionFinder) visitForInto(into ast.ForInto, body ast.Statement) {
+	if decl, ok := into.(*ast.ForDeclaration); ok {
+		f.visitInScope(declaredNames{target: decl.Target}, body)
+	} else {
+		f.visit(body, false)
+	}
+}
+
+// bindBlockFunctions finds the functions in the nested blocks of the body for which a var binding is also required
+// and calls bind for each of them. If it returns true, the binding is going to be updated when the declaration is
+// evaluated.
+func (c *compiler) bindBlockFunctions(body []ast.Statement, bind func(name unistring.String) bool) {
+	f := blockFunctionFinder{c: c}
+	f.visitInScope(declaredNames{list: body, topLevel: true}, body...)
+	for _, decl := range f.found {
+		if bind(decl.Function.Name.Name) {
+			if c.blockFuncs == nil {
+				c.blockFuncs = make(map[*ast.FunctionDeclaration]struct{})
+			}
+			c.blockFuncs[decl] = struct{}{}
+		}
+	}
+}
+
+// compileHoistedFunctionDecl is called where a function declaration, which has already been compiled by
+// compileFunctions(), is evaluated.
+func (c *compiler) compileHoistedFunctionDecl(st ast.Statement) {
+	decl, ok := st.(*ast.FunctionDeclaration)
+	if !ok {
+		return
+	}
+	if _, exists := c.blockFuncs[decl]; !exists {
+		return
+	}
+	name := decl.Function.Name.Name
+	b, _ := c.scope.lookupName(name)
+	b.emitGet()
+	for s := c.scope; s != nil; s = s.outer {
+		if s.isFunction() || s.variable {
+			s.boundNames[name].emitSetP()
+			return
+		}
+	}
+	c.emit(storeVarP(name))
 }
 
 func (c *compiler) createFunctionBindings(funcs []*ast.FunctionDeclaration) {

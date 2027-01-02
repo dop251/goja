@@ -51,6 +51,7 @@ var (
 		"test/language/statements/class/elements/same-line-async-method-rs-static-async-generator-method-privatename-identifier-alt.js":               true,
 		"test/language/expressions/class/elements/after-same-line-static-async-method-rs-static-async-generator-method-privatename-identifier-alt.js": true,
 		"test/language/expressions/class/elements/after-same-line-static-async-method-rs-static-async-generator-method-privatename-identifier.js":     true,
+		"test/annexB/language/eval-code/direct/var-env-lower-lex-catch-non-strict.js":                                                                 true,
 		"test/built-ins/Object/seal/seal-asyncgeneratorfunction.js":                                                                                   true,
 		"test/language/statements/switch/scope-lex-async-generator.js":                                                                                true,
 		"test/language/statements/class/elements/private-async-generator-method-name.js":                                                              true,
@@ -704,6 +705,9 @@ func TestTC39(t *testing.T) {
 		ctx.runTC39Tests("test/annexB/built-ins/unescape")
 		ctx.runTC39Tests("test/annexB/built-ins/RegExp")
 		ctx.runTC39Tests("test/annexB/language/comments")
+		ctx.runTC39Tests("test/annexB/language/eval-code")
+		ctx.runTC39Tests("test/annexB/language/function-code")
+		ctx.runTC39Tests("test/annexB/language/global-code")
 		ctx.runTC39Tests("test/annexB/language/literals")
 		ctx.runTC39Tests("test/annexB/language/statements/for-in")
 		ctx.runTC39Tests("test/annexB/language/statements/labeled")

@@ -730,7 +730,12 @@ func (c *compiler) compileContinue(label *ast.Identifier, idx file.Idx) {
 func (c *compiler) compileIfBody(s ast.Statement, needResult bool) {
 	if !c.scope.strict {
 		if s, ok := s.(*ast.FunctionDeclaration); ok && !s.Function.Async && !s.Function.Generator {
-			c.compileFunction(s)
+			// Same as a block that contains only this function (B.3.3)
+			c.compileBlockStatement(&ast.BlockStatement{
+				LeftBrace:  s.Idx0(),
+				List:       []ast.Statement{s},
+				RightBrace: s.Idx1(),
+			}, false)
 			if needResult {
 				c.emit(clearResult)
 			}
@@ -994,6 +999,7 @@ func (c *compiler) compileStatementsNeedResult(list []ast.Statement, lastProduci
 	if lastProducingIdx >= 0 {
 		for _, st := range list[:lastProducingIdx] {
 			if c.isHoistedFunctionDecl(st) {
+				c.compileHoistedFunctionDecl(st)
 				continue
 			}
 			c.compileStatement(st, false)
@@ -1008,6 +1014,7 @@ func (c *compiler) compileStatementsNeedResult(list []ast.Statement, lastProduci
 	}()
 	for _, st := range list[lastProducingIdx+1:] {
 		if c.isHoistedFunctionDecl(st) {
+			c.compileHoistedFunctionDecl(st)
 			continue
 		}
 		c.compileStatement(st, false)
@@ -1030,6 +1037,7 @@ func (c *compiler) compileStatements(list []ast.Statement, needResult bool) {
 	}
 	for _, st := range list {
 		if c.isHoistedFunctionDecl(st) {
+			c.compileHoistedFunctionDecl(st)
 			continue
 		}
 		c.compileStatement(st, false)
