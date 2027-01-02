@@ -109,6 +109,11 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 		}
 	}
 	if l <= uint32(len(a.values)) {
+		for _, val := range a.values[l:] {
+			if val != nil {
+				a.objCount--
+			}
+		}
 		if l >= 16 && l < uint32(cap(a.values))>>2 {
 			ar := make([]Value, l)
 			copy(ar, a.values)
@@ -336,11 +341,34 @@ type arrayPropIter struct {
 
 func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 	for i.idx < len(i.a.values) && i.idx < i.limit {
-		name := asciiString(strconv.Itoa(i.idx))
-		prop := i.a.values[i.idx]
+		idx := i.idx
 		i.idx++
-		if prop != nil {
-			return propIterItem{name: name, value: prop}, i.next
+		if prop := i.a.values[idx]; prop != nil {
+			return propIterItem{name: asciiString(strconv.Itoa(idx)), value: prop}, i.next
+		}
+	}
+
+	return propIterItem{name: stringValueLength, enumerable: _ENUM_FALSE}, i.a.baseObject.iterateStringKeys()
+}
+
+type arrayHolePropIter struct {
+	arrayPropIter
+	// holes lists the indices that were holes when the iteration started.
+	// They must not be visited even if they are filled in during the loop.
+	holes   []int
+	holeIdx int
+}
+
+func (i *arrayHolePropIter) next() (propIterItem, iterNextFunc) {
+	for i.idx < len(i.a.values) && i.idx < i.limit {
+		idx := i.idx
+		i.idx++
+		if i.holeIdx < len(i.holes) && i.holes[i.holeIdx] == idx {
+			i.holeIdx++
+			continue
+		}
+		if prop := i.a.values[idx]; prop != nil {
+			return propIterItem{name: asciiString(strconv.Itoa(idx)), value: prop}, i.next
 		}
 	}
 
@@ -348,9 +376,28 @@ func (i *arrayPropIter) next() (propIterItem, iterNextFunc) {
 }
 
 func (a *arrayObject) iterateStringKeys() iterNextFunc {
-	return (&arrayPropIter{
-		a:     a,
-		limit: len(a.values),
+	limit := len(a.values)
+	if a.objCount == uint32(limit) {
+		return (&arrayPropIter{
+			a:     a,
+			limit: limit,
+		}).next
+	}
+
+	// Only scan for holes if there are any. Dense arrays without holes
+	// (the common case) take the fast path without any extra work.
+	var holes []int
+	for idx, prop := range a.values {
+		if prop == nil {
+			holes = append(holes, idx)
+		}
+	}
+	return (&arrayHolePropIter{
+		arrayPropIter: arrayPropIter{
+			a:     a,
+			limit: limit,
+		},
+		holes: holes,
 	}).next
 }
 
@@ -477,6 +524,7 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 	if idx < uint32(len(a.values)) {
 		existing = a.values[idx]
 	}
+	_, wasProp := existing.(*valueProperty)
 	prop, ok := a.baseObject._defineOwnProperty("", func() unistring.String { return unistring.String(strconv.FormatUint(uint64(idx), 10)) }, existing, desc, throw)
 	if ok {
 		if idx >= a.length {
@@ -487,12 +535,22 @@ func (a *arrayObject) _defineIdxProperty(idx uint32, desc PropertyDescriptor, th
 		if a.expand(idx) {
 			a.ensureUnshared()
 			a.values[idx] = prop
-			a.objCount++
+			if existing == nil {
+				a.objCount++
+			}
 			if _, ok := prop.(*valueProperty); ok {
-				a.propValueCount++
+				if !wasProp {
+					a.propValueCount++
+				}
+			} else if wasProp {
+				a.propValueCount--
 			}
 		} else {
-			a.val.self.(*sparseArrayObject).add(idx, prop)
+			sa := a.val.self.(*sparseArrayObject)
+			sa.add(idx, prop)
+			if _, ok := prop.(*valueProperty); ok {
+				sa.propValueCount++
+			}
 		}
 	}
 	return ok

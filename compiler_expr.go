@@ -2332,10 +2332,10 @@ func (e *compiledSuperExpr) emitGetter(putOnStack bool) {
 }
 
 func (e *compiledNewExpr) emitGetter(putOnStack bool) {
-	if e.isVariadic {
-		e.c.emit(startVariadic)
-	}
 	e.callee.emitGetter(true)
+	if e.isVariadic {
+		e.c.emit(startVariadicNew)
+	}
 	for _, expr := range e.args {
 		expr.emitGetter(true)
 	}
@@ -2905,7 +2905,7 @@ func (e *compiledObjectLiteral) emitGetter(putOnStack bool) {
 					panic("unreachable")
 				}
 			} else {
-				isProto := key == __proto__ && !prop.Computed
+				isProto := key == __proto__ && !prop.Computed && prop.Kind == ast.PropertyKindValue
 				if isProto {
 					if hasProto {
 						e.c.throwSyntaxError(int(prop.Idx0())-1, "Duplicate __proto__ fields are not allowed in object literals")
@@ -3023,6 +3023,9 @@ func (c *compiler) compileRegexpLiteral(v *ast.RegExpLiteral) compiledExpr {
 	return r
 }
 
+// emitCallee puts 'this' and the callee on the stack.
+// The callee may be a part of an optional chain. If the chain short-circuits, it jumps over the rest of the call,
+// therefore nothing else can be put on the stack before the callee is evaluated.
 func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String) {
 	switch callee := callee.(type) {
 	case *compiledDotExpr:
@@ -3055,32 +3058,39 @@ func (c *compiler) emitCallee(callee compiledExpr) (calleeName unistring.String)
 	case *compiledOptionalChain:
 		c.startOptChain()
 		c.emitCallee(callee.expr)
+		c.emit(jump(2))
 		c.endOptChain()
+		// If the chain short-circuits, there is only one value on the stack, instead of 'this' and the callee.
+		c.emit(loadUndef)
 	case *compiledOptional:
 		c.emitCallee(callee.expr)
 		c.block.conts = append(c.block.conts, len(c.p.code))
 		c.emit(nil)
-	case *compiledSuperExpr:
-		// no-op
 	default:
-		c.emit(loadUndef)
 		callee.emitGetter(true)
+		c.emit(insertUndefThis)
 	}
 	return
 }
 
 func (e *compiledCallExpr) emitGetter(putOnStack bool) {
-	if e.isVariadic {
-		e.c.emit(startVariadic)
+	var calleeName unistring.String
+	isSuperCall := false
+	if _, isSuperCall = e.callee.(*compiledSuperExpr); !isSuperCall {
+		calleeName = e.c.emitCallee(e.callee)
+		if e.isVariadic {
+			e.c.emit(startVariadicCall)
+		}
+	} else if e.isVariadic {
+		e.c.emit(startVariadicSuper)
 	}
-	calleeName := e.c.emitCallee(e.callee)
 
 	for _, expr := range e.args {
 		expr.emitGetter(true)
 	}
 
 	e.addSrcMap()
-	if _, ok := e.callee.(*compiledSuperExpr); ok {
+	if isSuperCall {
 		b, eval := e.c.scope.lookupThis()
 		e.c.assert(eval || b != nil, e.offset, "super call, but no 'this' binding")
 		if eval {
@@ -3095,15 +3105,17 @@ func (e *compiledCallExpr) emitGetter(putOnStack bool) {
 			e.c.emit(superCall(len(e.args)))
 		}
 	} else if calleeName == "eval" {
-		foundVar := false
-		for sc := e.c.scope; sc != nil; sc = sc.outer {
-			if !foundVar && (sc.variable || sc.isFunction()) {
-				foundVar = true
-				if !sc.strict {
-					sc.dynamic = true
+		if !e.c.dummyMode {
+			foundVar := false
+			for sc := e.c.scope; sc != nil; sc = sc.outer {
+				if !foundVar && (sc.variable || sc.isFunction()) {
+					foundVar = true
+					if !sc.strict {
+						sc.dynamic = true
+					}
 				}
+				sc.dynLookup = true
 			}
-			sc.dynLookup = true
 		}
 
 		if e.c.scope.strict {

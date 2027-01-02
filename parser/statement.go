@@ -72,7 +72,6 @@ func (self *_parser) parseStatement() ast.Statement {
 		if tok == token.LEFT_BRACKET || self.scope.allowLet && (token.IsId(tok) || tok == token.LEFT_BRACE) {
 			return self.parseLexicalDeclaration(self.token)
 		}
-		self.insertSemicolon = true
 	case token.CONST:
 		return self.parseLexicalDeclaration(self.token)
 	case token.ASYNC:
@@ -313,6 +312,16 @@ func (self *_parser) parseArrowFunctionBody(async bool) (ast.ConciseBody, []*ast
 	}, nil
 }
 
+// parseFieldInitializer parses the initializer of a class field. It is evaluated as a method, so await and yield of the
+// function that contains the class are not available in it.
+func (self *_parser) parseFieldInitializer() ast.Expression {
+	self.openScope()
+	defer self.closeScope()
+	self.scope.inFunction = true
+
+	return self.parseAssignmentExpression()
+}
+
 func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 	self.enterNesting()
 	defer self.leaveNesting()
@@ -451,7 +460,7 @@ func (self *_parser) parseClass(declaration bool) *ast.ClassLiteral {
 			var initializer ast.Expression
 			if self.token == token.ASSIGN {
 				self.next()
-				initializer = self.parseExpression()
+				initializer = self.parseFieldInitializer()
 			}
 
 			if !self.implicitSemicolon && self.token != token.SEMICOLON && self.token != token.RIGHT_BRACE {
@@ -549,13 +558,7 @@ func (self *_parser) parseSwitchStatement() ast.Statement {
 		self.scope.inSwitch = inSwitch
 	}()
 
-	for index := 0; self.token != token.EOF; index++ {
-		if self.token == token.RIGHT_BRACE {
-			node.RightBrace = self.idx
-			self.next()
-			break
-		}
-
+	for index := 0; self.token != token.RIGHT_BRACE && self.token != token.EOF; index++ {
 		clause := self.parseCaseStatement()
 		if clause.Test == nil {
 			if node.Default != -1 {
@@ -565,6 +568,7 @@ func (self *_parser) parseSwitchStatement() ast.Statement {
 		}
 		node.Body = append(node.Body, clause)
 	}
+	node.RightBrace = self.expect(token.RIGHT_BRACE)
 
 	return node
 }

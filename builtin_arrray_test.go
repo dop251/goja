@@ -1295,6 +1295,116 @@ func TestArrayFromCustomIterator(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestArrayFastPathWithProto(t *testing.T) {
+	r := New()
+	check := func(script string, expected bool) {
+		t.Helper()
+		v, err := r.RunString(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := r.checkStdArrayObjWithProto(v.(*Object)) != nil; res != expected {
+			t.Fatalf("%s: %v", script, res)
+		}
+	}
+	check(`[1, 2, 3]`, true)
+	check(`class A extends Array {}; A.of(1, 2, 3)`, true)
+	check(`class B extends A {}; B.of(1, 2, 3)`, true)
+	check(`class C extends B {}; C.of(1, 2, 3)`, false)
+	check(`Array.prototype.custom = 1; [1, 2, 3]`, true)
+	check(`Object.setPrototypeOf([1, 2, 3], new Proxy([], {}))`, false)
+	check(`Object.setPrototypeOf([1, 2, 3], Object.freeze([1]))`, false)
+	check(`Object.defineProperty(Object.prototype, "5", {value: 1, configurable: true}); [1, 2, 3]`, false)
+	check(`delete Object.prototype[5]; [1, 2, 3]`, true)
+	check(`Object.defineProperty(Array.prototype, "5", {set() {}, configurable: true}); [1, 2, 3]`, false)
+	check(`delete Array.prototype[5]; [1, 2, 3]`, true)
+}
+
+func TestArrayInsertNonExtensible(t *testing.T) {
+	const SCRIPT = `
+	const a = Object.preventExtensions([1, 2]);
+	assert.throws(TypeError, () => a.unshift(0));
+	assert.throws(TypeError, () => a.splice(0, 0, 0));
+	assert.sameValue(a.length, 2);
+	assert.sameValue(a.shift(), 1);
+	assert(compareArray(a, [2]));
+
+	class A extends Array {
+		static get [Symbol.species]() {
+			return function() { return Object.preventExtensions([]); };
+		}
+	}
+	assert.throws(TypeError, () => A.of(1, 2).slice());
+	assert.throws(TypeError, () => A.of(1, 2).splice(0, 1));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArraySpliceInheritedSetter(t *testing.T) {
+	const SCRIPT = `
+	const values = [];
+	Object.defineProperty(Array.prototype, "2", {set(v) { values.push(v); }, configurable: true});
+	try {
+		[1, 2].splice(0, 0, 0);
+	} finally {
+		delete Array.prototype[2];
+	}
+	assert.sameValue(values.join(), "2");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestArrayShiftQueue(t *testing.T) {
+	const SCRIPT = `
+	const queue = [];
+	let next = 0, expected = 0;
+	for (let i = 0; i < 2000; i++) {
+		for (let j = 0; j < i % 4; j++) {
+			queue.push(next++);
+		}
+		if (i % 7 === 0) {
+			queue.unshift(--expected);
+		}
+		if (queue.length > 0) {
+			assert.sameValue(queue.shift(), expected++);
+		}
+		assert.sameValue(queue.length, next - expected);
+	}
+	while (queue.length > 0) {
+		assert.sameValue(queue.shift(), expected++);
+	}
+	assert.sameValue(expected, next);
+	assert.sameValue(queue.shift(), undefined);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func benchmarkArrayScript(b *testing.B, setup, script string) {
+	r := New()
+	if _, err := r.RunString(setup); err != nil {
+		b.Fatal(err)
+	}
+	prg := MustCompile("test.js", script, false)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.RunProgram(prg); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkArrayShiftPush(b *testing.B) {
+	benchmarkArrayScript(b, `var a = Array.from({length: 10000}, (_, i) => i);`, `a.push(a.shift());`)
+}
+
+func BenchmarkArrayUnshiftPop(b *testing.B) {
+	benchmarkArrayScript(b, `var a = Array.from({length: 10000}, (_, i) => i);`, `a.unshift(a.pop());`)
+}
+
+func BenchmarkArraySlice(b *testing.B) {
+	benchmarkArrayScript(b, `var a = Array.from({length: 10000}, (_, i) => i);`, `a.slice();`)
+}
+
 func TestArrayFlatMaxCallStackSize(t *testing.T) {
 	vm := New()
 	vm.SetMaxCallStackSize(100)

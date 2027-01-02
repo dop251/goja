@@ -1370,6 +1370,9 @@ func (a *typedArrayObject) deleteIdx(idx valueInt, throw bool) bool {
 }
 
 func (a *typedArrayObject) stringKeys(all bool, accum []Value) []Value {
+	if !a.viewedArrayBuf.ensureNotDetached(false) {
+		return a.baseObject.stringKeys(all, accum)
+	}
 	if accum == nil {
 		accum = make([]Value, 0, a.length)
 	}
@@ -1385,9 +1388,8 @@ type typedArrayPropIter struct {
 }
 
 func (i *typedArrayPropIter) next() (propIterItem, iterNextFunc) {
-	if i.idx < i.a.length {
+	if prop := i.a._getIdx(i.idx); prop != nil {
 		name := strconv.Itoa(i.idx)
-		prop := i.a._getIdx(i.idx)
 		i.idx++
 		return propIterItem{name: asciiString(name), value: prop}, i.next
 	}

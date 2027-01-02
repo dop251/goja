@@ -975,7 +975,18 @@ func (r *Runtime) builtin_thrower(call FunctionCall) Value {
 }
 
 func (r *Runtime) eval(srcVal String, direct, strict bool) Value {
-	src := escapeInvalidUtf16(srcVal)
+	return r.evalAST(r.parseEval(escapeInvalidUtf16(srcVal)), direct, strict)
+}
+
+func (r *Runtime) parseEval(src string) *js_ast.Program {
+	prg, err := Parse("<eval>", src, r.parserOptions...)
+	if err != nil {
+		panic(r.wrapCompilerError(err))
+	}
+	return prg
+}
+
+func (r *Runtime) evalAST(prg *js_ast.Program, direct, strict bool) Value {
 	vm := r.vm
 	inGlobal := true
 	if direct {
@@ -996,9 +1007,9 @@ func (r *Runtime) eval(srcVal String, direct, strict bool) Value {
 			funcObj = vm.stack[sb-1]
 		}
 	}
-	p, err := r.compile("<eval>", src, strict, inGlobal, r.vm)
+	p, err := compileAST(prg, strict, inGlobal, r.vm)
 	if err != nil {
-		panic(err)
+		panic(r.wrapCompilerError(err))
 	}
 
 	vm.prg = p
@@ -1525,18 +1536,23 @@ func compileAST(prg *js_ast.Program, strict, inGlobal bool, evalVm *vm) (p *Prog
 func (r *Runtime) compile(name, src string, strict, inGlobal bool, evalVm *vm) (p *Program, err error) {
 	p, err = compile(name, src, strict, inGlobal, evalVm, r.parserOptions...)
 	if err != nil {
-		switch x1 := err.(type) {
-		case *CompilerSyntaxError:
-			err = &Exception{
-				val: r.builtin_new(r.getSyntaxError(), []Value{newStringValue(x1.Error())}),
-			}
-		case *CompilerReferenceError:
-			err = &Exception{
-				val: r.newError(r.getReferenceError(), x1.Message),
-			} // TODO proper message
-		}
+		err = r.wrapCompilerError(err)
 	}
 	return
+}
+
+func (r *Runtime) wrapCompilerError(err error) error {
+	switch x1 := err.(type) {
+	case *CompilerSyntaxError:
+		err = &Exception{
+			val: r.builtin_new(r.getSyntaxError(), []Value{newStringValue(x1.Error())}),
+		}
+	case *CompilerReferenceError:
+		err = &Exception{
+			val: r.newError(r.getReferenceError(), x1.Message),
+		} // TODO proper message
+	}
+	return err
 }
 
 // RunString executes the given string in the global context.
@@ -1638,18 +1654,7 @@ func (r *Runtime) RunProgram(p *Program) (result Value, err error) {
 // This method is not safe for concurrent use and should only be called by a Go function that is
 // called from a running script.
 func (r *Runtime) CaptureCallStack(depth int, stack []StackFrame) []StackFrame {
-	l := len(r.vm.callStack)
-	var offset int
-	if depth > 0 {
-		offset = l - depth + 1
-		if offset < 0 {
-			offset = 0
-		}
-	}
-	if stack == nil {
-		stack = make([]StackFrame, 0, l-offset+1)
-	}
-	return r.vm.captureStack(stack, offset)
+	return r.vm.captureStack(stack, depth)
 }
 
 // Interrupt a running JavaScript. The corresponding Go call will return an *InterruptedError containing v.
@@ -1870,6 +1875,8 @@ Structs are converted to Object-like values. Fields and methods are available as
 results of this method (ToValue()) applied to the corresponding Go value.
 
 Field properties are writable and non-configurable. Method properties are non-writable and non-configurable.
+
+Fields promoted through an embedded pointer do not exist while the pointer is nil.
 
 Attempt to define a new property or delete an existing property will fail (throw in strict mode) unless it's a Symbol
 property. Symbol properties only exist in the wrapper and do not affect the underlying Go value.
@@ -3189,8 +3196,8 @@ func (r *Runtime) forOfMethod(iterable Value, method func(FunctionCall) Value, s
 
 func (r *Runtime) createIterResultObject(value Value, done bool) Value {
 	o := r.NewObject()
-	o.self.setOwnStr("value", value, false)
-	o.self.setOwnStr("done", r.toBoolean(done), false)
+	o.self._putProp("value", value, true, true, true)
+	o.self._putProp("done", r.toBoolean(done), true, true, true)
 	return o
 }
 

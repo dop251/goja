@@ -3,6 +3,7 @@ package goja
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"unsafe"
@@ -1110,6 +1111,42 @@ func TestIfMultipleLabels(t *testing.T) {
 	testScript(SCRIPT, _undefined, t)
 }
 
+func TestContinueMultipleLabels(t *testing.T) {
+	const SCRIPT = `
+	const res = [];
+	a: b: c: for (let i = 0; i < 2; i++) {
+		d: e: for (const j of [1, 2, 3]) {
+			try {
+				if (j === 1) continue d;
+				if (i === 0) continue a;
+				if (j === 2) continue e;
+				if (j === 3) continue b;
+			} finally {
+				res.push(i + "" + j);
+			}
+			res.push("unreachable");
+		}
+		res.push("unreachable");
+	}
+	let n = 0;
+	f: g: do {
+		n++;
+		h: while (true) continue f;
+	} while (n < 3);
+	i: j: for (const k in {x: 1, y: 2}) {
+		n++;
+		l: { continue i; }
+		n = 0;
+	}
+	res.push(n);
+	assert.sameValue(res.join(), "01,02,11,12,13,5");
+
+	assert.throws(SyntaxError, () => eval("a: b: { while (true) { continue a; } }"));
+	assert.throws(SyntaxError, () => eval("while (false) a: b: { continue a; }"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestLabelledFunctionDeclaration(t *testing.T) {
 	const SCRIPT = `
 	assert.sameValue(g(), 1, "hoisted");
@@ -1682,6 +1719,41 @@ func TestPrefixIncDot(t *testing.T) {
 	rv + trace + o.x;
 	`
 	testScript(SCRIPT, asciiString("43First!43"), t)
+}
+
+func TestIncDecNonIntOperand(t *testing.T) {
+	const SCRIPT = `
+	let s = "1";
+	s++;
+	assert(Number.isSafeInteger(s), "string++");
+	assert.sameValue(new Map([[2, "two"]]).get(s), "two", "string++ as a Map key");
+
+	s = "3";
+	s--;
+	assert(Number.isSafeInteger(s), "string--");
+	assert.sameValue(new Set([2, s]).size, 1, "string-- as a Set value");
+
+	let z = -0;
+	z++;
+	assert(Number.isSafeInteger(z), "-0++");
+
+	z = -0;
+	z--;
+	assert(Number.isSafeInteger(z), "-0--");
+
+	const o = {x: "1"};
+	o.x++;
+	assert(Number.isSafeInteger(o.x), "string property++");
+
+	let f = 0.5;
+	f++;
+	assert.sameValue(f, 1.5, "0.5++");
+
+	let u;
+	u++;
+	assert.sameValue(u, NaN, "undefined++");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestPostDecObj(t *testing.T) {
@@ -3073,7 +3145,7 @@ func TestArrayLiteral(t *testing.T) {
 		}
 	}
 
-	f1Called && !f2Called && f3Called && errorThrown && a === undefined;
+	f1Called && !f2Called && !f3Called && errorThrown && a === undefined;
 	`
 
 	testScript(SCRIPT, valueTrue, t)
@@ -3434,6 +3506,28 @@ func TestObjectLiteral__Proto__(t *testing.T) {
 	`
 
 	testScript(SCRIPT, _null, t)
+}
+
+func TestObjectLiteral__Proto__Methods(t *testing.T) {
+	const SCRIPT = `
+	let o = {__proto__: null, __proto__() {}};
+	assert.sameValue(Object.getPrototypeOf(o), null);
+	assert.sameValue(o.__proto__.name, "__proto__");
+
+	o = {async "__proto__"() {}, *__proto__() {}, __proto__: Array.prototype};
+	assert(o instanceof Array);
+	assert.sameValue(o.__proto__.name, "__proto__");
+
+	let v;
+	o = {__proto__: null, get __proto__() { return 1; }, set __proto__(a) { v = a; }};
+	o.__proto__ = 2;
+	assert.sameValue(Object.getPrototypeOf(o), null);
+	assert.sameValue(o.__proto__, 1);
+	assert.sameValue(v, 2);
+
+	assert.throws(SyntaxError, () => eval("({__proto__: null, __proto__() {}, '__proto__': null})"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
 func TestEmptyCodeError(t *testing.T) {
@@ -5109,6 +5203,39 @@ func TestVariadicUseStackVars(t *testing.T) {
 	testScript(SCRIPT, asciiString("C"), t)
 }
 
+func TestVariadicCallOptChain(t *testing.T) {
+	const SCRIPT = `
+	const args = [1, 2];
+	const n = null;
+	const o = {
+		m(...args) {
+			return {sum: args.reduce((a, b) => a + b, 0), self: this};
+		},
+		s: "abc",
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", n?.(...args), "b"), "a,,b", "n?.()");
+    assert.sameValue(join("a", n?.m(...args), "b"), "a,,b", "n?.m()");
+	assert.sameValue(join("a", o.x?.(...args), "b"), "a,,b", "o.x?.()");
+	assert.sameValue(join("a", o?.x?.(0, ...args), "b"), "a,,b", "o?.x?.()");
+	assert.sameValue(join("a", n?.m(...args).x(...args), "b"), "a,,b", "n?.m().x()");
+	assert.sameValue(join("a", o.m(...args).x?.y(...args).z, "b"), "a,,b", "o.m().x?.y().z");
+	assert.sameValue(join(...args, n?.m(...args), ...args), "1,2,,1,2", "nested");
+	assert.sameValue([1, n?.m(...args)].length, 2, "array literal");
+	n?.m(...args);
+	assert(delete n?.m(...args).x, "delete");
+
+	const res = o?.m?.(...args, ...args);
+	assert.sameValue(res.sum, 6);
+	assert.sameValue(res.self, o);
+	assert.sameValue(o.s?.concat(...args), "abc12");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestCatchParamPattern(t *testing.T) {
 	const SCRIPT = `
 	function f() {
@@ -5605,6 +5732,61 @@ func TestOptChainCallee(t *testing.T) {
 	var o = {n: null};
 	assert.sameValue(o.m?.(true), undefined);
 	assert.sameValue(o.n?.(true), undefined);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestOptChainCallResultCallee(t *testing.T) {
+	const SCRIPT = `
+	const n = null;
+	const o = {
+		f() {
+			return (...args) => args.join();
+		},
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", n?.()(), "b"), "a,,b", "n?.()()");
+	assert.sameValue(join("a", n?.f()(), "b"), "a,,b", "n?.f()()");
+	assert.sameValue(join("a", o.x?.(1)(2).y, "b"), "a,,b", "o.x?.()().y");
+	assert.sameValue(join("a", n?.f()?.()(), "b"), "a,,b", "n?.f()?.()()");
+	assert.sameValue(join("a", n?.f(...[1])(...[2])(3), "b"), "a,,b", "spread");
+	assert(delete n?.f()().x, "delete");
+	assert.sameValue(o?.f()(1, 2), "1,2");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestOptChainParenthesizedCallee(t *testing.T) {
+	const SCRIPT = `
+	const o = {
+		n: null,
+		m() {
+			return this;
+		},
+	};
+	function join(...args) {
+		return args.join();
+	}
+
+	assert.sameValue(join("a", (o.n?.f)?.(1), "b"), "a,,b", "dot");
+	assert.sameValue(join("a", (o.n?.["f"])?.(1), "b"), "a,,b", "bracket");
+	assert.sameValue(join("a", (o.x?.().f)?.(1), "b"), "a,,b", "call and dot");
+	assert.sameValue(join("a", (o.x?.())?.(1), "b"), "a,,b", "call");
+	assert.sameValue(join("a", (o.n?.f)?.(...[1, 2]), "b"), "a,,b", "spread");
+	assert.sameValue((o?.m)(), o, "this");
+	assert.sameValue((o?.m)?.(...[1, 2]), o, "this, spread");
+	assert.throws(TypeError, () => (o.n?.f)(1));
+
+	class C {
+		#f;
+		static call(c) {
+			return join("a", (c?.#f)?.(1), "b");
+		}
+	}
+	assert.sameValue(C.call(null), "a,,b", "private");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
@@ -7173,4 +7355,218 @@ func TestConciseArrowBodyDoesNotInheritFunctionContext(t *testing.T) {
 	assert.throws(SyntaxError, () => eval("async function f(p = async () => await 1, z = await 2) {}"));
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestAssignToFuncExprName(t *testing.T) {
+	// The assignment has no effect in non-strict code, but the value must not be left on the stack.
+	const SCRIPT = `
+	function caught(f) {
+		assert.sameValue(f(), "error");
+	}
+	caught(function f() { f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { f++; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { f += 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { [f] = [1]; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { ({f} = {f: 1}); try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { for (f of [1, 2]); try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { for (f in [1, 2]); try { throw "error"; } catch (e) { return e; } });
+	caught(function f(a = 1) { f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { eval(""); f = 1; try { throw "error"; } catch (e) { return e; } });
+	caught(function f() { return (() => { f = 1; try { throw "error"; } catch (e) { return e; } })(); });
+
+	assert.sameValue((function f() { return f = 1; })(), 1);
+	assert.sameValue((function f() { f = 1; return typeof f; })(), "function");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestJumpsInDeadCode(t *testing.T) {
+	const SCRIPT = `
+	function inTry(items) {
+		const res = [];
+		for (const x of items) {
+			try {
+				if (false) {
+					const line = "item " + x;
+					res.push(line, line.length, "skipped");
+					continue;
+				}
+				res.push(x);
+			} finally {
+				if (0) {
+					res.push("a", "b", "c", "d", "e", "f");
+					break;
+				}
+				res.push("f");
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(inTry([1, 2]), "1,f,2,f");
+
+	function labelled() {
+		const res = [];
+		outer: for (let i = 0; i < 2; i++) {
+			for (let j = 0; j < 2; j++) {
+				if (true) {
+					res.push(i + "" + j);
+				} else {
+					res.push("a", "b", "c", "d", "e", "f");
+					break outer;
+				}
+			}
+			while (false) {
+				res.push("a", "b", "c", "d", "e", "f");
+				continue outer;
+			}
+		}
+		return res.join();
+	}
+	assert.sameValue(labelled(), "00,01,10,11");
+
+	function block() {
+		let res = "";
+		b: {
+			let v = "a";
+			const get = () => v;
+			res += get();
+			if (null) {
+				res = [res, "a", "b", "c", "d", "e", "f"];
+				break b;
+			}
+			res += "b";
+		}
+		return res + "c";
+	}
+	assert.sameValue(block(), "abc");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestJumpsInDeadCodeGlobal(t *testing.T) {
+	const SCRIPT = `
+	var res = "";
+	for (var i of [1, 2]) {
+		try {
+			res += i;
+		} finally {
+			if (false) break;
+		}
+	}
+	res;
+	`
+	testScript(SCRIPT, asciiString("12"), t)
+}
+
+func TestLexicalDeclarationsAfterBreak(t *testing.T) {
+	const SCRIPT = `
+	switch (1) {
+	case 1:
+		"one";
+		break;
+		let a = 1;
+		const b = a, {c, d: [e]} = {};
+		class F { m() { return [a, b, c, e, F]; } }
+	case 2:
+		a;
+	}
+	`
+	testScript(SCRIPT, asciiString("one"), t)
+	testScript(`for (var i = 0; i < 3; i++) { i; continue; let z; }`, valueInt(2), t)
+	testScript(`b: { let k = 2; k; break b; let l = () => k + l; }`, valueInt(2), t)
+	testScript(`eval("while (true) { 3; break; const l = 1; }")`, valueInt(3), t)
+}
+
+func TestInvalidContinueInDeadCode(t *testing.T) {
+	const SCRIPT = `
+	assert.throws(SyntaxError, () => eval("while (true) { if (false) a: continue a; break; }"));
+	assert.throws(SyntaxError, () => eval("while (false) { a: continue a; }"));
+	assert.throws(SyntaxError, () => eval("while (true) { if (false) a: { continue a; } break; }"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestDummyModeSrcMap(t *testing.T) {
+	prg, err := Compile("test.js", "if (false) {\n\tfoo();\n}\nbar();", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < len(prg.srcMap); i++ {
+		if prg.srcMap[i].pc < prg.srcMap[i-1].pc {
+			t.Fatalf("srcMap is not sorted: %v", prg.srcMap)
+		}
+	}
+}
+
+func TestDummyModeNoScopeSideEffects(t *testing.T) {
+	getFuncPrg := func(name, src string) *Program {
+		prg, err := Compile("test.js", src, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ins := range prg.code {
+			if f, ok := ins.(*newFunc); ok && string(f.name) == name {
+				return f.prg
+			}
+		}
+		t.Fatalf("function %q not found", name)
+		return nil
+	}
+
+	checkStashless := func(name, src string) {
+		t.Helper()
+		prg := getFuncPrg(name, src)
+		if _, ok := prg.code[0].(*enterFuncStashless); !ok {
+			t.Fatalf("dummy code de-optimised function %q: %T", name, prg.code[0])
+		}
+	}
+
+	checkStashless("f", `function f(a) { if (false) { eval("x"); } return a; }`)
+	checkStashless("g", `function g() { if (false) { arguments; } return 1; }`)
+	checkStashless("h", `function h() { if (false) { (() => a); } var a = 1; return a; }`)
+}
+
+func TestForInOfVarConflict(t *testing.T) {
+	const SCRIPT = `
+	for (const src of [
+		"{ let i; for (var i of []); }",
+		"{ const i = 0; for (var i in {}); }",
+		"for (let i = 0; i < 2; i++) { for (var i of []); }",
+		"for (let i of [1]) for (var i in {});",
+		"switch (1) { case 1: class i {} default: for (var i of []); }",
+	]) {
+		assert.throws(SyntaxError, () => Function(src), src);
+	}
+	for (var i of [1]) {
+		for (var i in {a: 1}) {
+			let i = 2;
+			assert.sameValue(i, 2);
+		}
+	}
+	assert.sameValue(i, "a");
+	(function(i, [j]) {
+		for (var i of [1]);
+		for (var j of [2]);
+		assert.sameValue(i + j, 3);
+	})(0, [0]);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestSyntaxErrorInDeadCodeFunction(t *testing.T) {
+	// The code before the dead branch must be longer than the code of the function with the error.
+	prefix := "var a = 0;" + strings.Repeat("a = a + 1;", 50)
+	const fn = "(function() { let x; let x; });"
+	for _, src := range []string{
+		"if (false) { " + fn + " }",
+		"if (true) {} else { " + fn + " }",
+		"while (false) { " + fn + " }",
+		"for (; false;) { " + fn + " }",
+		"L: { a; break L; " + fn + " }",
+	} {
+		_, err := Compile("", prefix+src, false)
+		if _, ok := err.(*CompilerSyntaxError); !ok {
+			t.Errorf("%s: expected syntax error, got %v", src, err)
+		}
+	}
 }

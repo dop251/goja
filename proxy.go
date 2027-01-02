@@ -216,15 +216,15 @@ func (h *jsProxyHandler) getOwnPropertyDescriptorSym(target *Object, prop *Symbo
 }
 
 func (h *jsProxyHandler) definePropertyStr(target *Object, prop unistring.String, desc PropertyDescriptor) (bool, bool) {
-	return h.boolProxyCall(proxy_trap_defineProperty, target, stringValueFromRaw(prop), desc.toValue(h.handler.runtime))
+	return h.boolProxyCall(proxy_trap_defineProperty, target, stringValueFromRaw(prop), desc.fromPropertyDescriptor(h.handler.runtime))
 }
 
 func (h *jsProxyHandler) definePropertyIdx(target *Object, prop valueInt, desc PropertyDescriptor) (bool, bool) {
-	return h.boolProxyCall(proxy_trap_defineProperty, target, prop.toString(), desc.toValue(h.handler.runtime))
+	return h.boolProxyCall(proxy_trap_defineProperty, target, prop.toString(), desc.fromPropertyDescriptor(h.handler.runtime))
 }
 
 func (h *jsProxyHandler) definePropertySym(target *Object, prop *Symbol, desc PropertyDescriptor) (bool, bool) {
-	return h.boolProxyCall(proxy_trap_defineProperty, target, prop, desc.toValue(h.handler.runtime))
+	return h.boolProxyCall(proxy_trap_defineProperty, target, prop, desc.fromPropertyDescriptor(h.handler.runtime))
 }
 
 func (h *jsProxyHandler) hasStr(target *Object, prop unistring.String) (bool, bool) {
@@ -925,6 +925,13 @@ func (p *proxyObject) assertCallable() (call func(FunctionCall) Value, ok bool) 
 		}, true
 	}
 	return nil, false
+}
+
+func (p *proxyObject) hasInstance(v Value) bool {
+	if p.call != nil {
+		return hasInstance(p.val, v)
+	}
+	return p.baseObject.hasInstance(v)
 }
 
 func (p *proxyObject) vmCall(vm *vm, n int) {

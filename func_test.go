@@ -561,6 +561,37 @@ func TestGeneratorReturnIterCleanupThrowNested(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
+func TestGeneratorDelegateNextNotCallable(t *testing.T) {
+	const SCRIPT = `
+	for (const iterator of [{}, {next: 1}, {next: null}, {next: {}}]) {
+		const iterable = {[Symbol.iterator]: () => iterator};
+
+		function* g() {
+			yield* iterable;
+		}
+		let iter = g();
+		assert.throws(TypeError, () => iter.next());
+		assert(iter.next().done);
+		assert.throws(TypeError, () => [...g()]);
+		assert.throws(TypeError, () => { for (const x of g()); });
+
+		function* caught() {
+			try {
+				const res = yield* iterable;
+			} catch (e) {
+				yield e;
+			}
+			return "end";
+		}
+		iter = caught();
+		assert(iter.next().value instanceof TypeError);
+		assert.sameValue(iter.next().value, "end");
+		assert([...caught()][0] instanceof TypeError);
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
 func TestGeneratorReturn(t *testing.T) {
 	const SCRIPT = `
 	function* withCleanup() {

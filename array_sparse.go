@@ -252,17 +252,31 @@ func (a *sparseArrayObject) setForeignIdx(name valueInt, val, receiver Value, th
 }
 
 type sparseArrayPropIter struct {
-	a   *sparseArrayObject
-	idx int
+	a *sparseArrayObject
+	// idxs is the list of indices that existed when the iteration started.
+	idxs []uint32
+	idx  int
+	// live is a cursor into a.items, which is kept sorted by idx. It is
+	// adjusted in both directions to account for insertions and deletions
+	// during the iteration.
+	live int
 }
 
 func (i *sparseArrayPropIter) next() (propIterItem, iterNextFunc) {
-	for i.idx < len(i.a.items) {
-		name := asciiString(strconv.Itoa(int(i.a.items[i.idx].idx)))
-		prop := i.a.items[i.idx].value
+	for i.idx < len(i.idxs) {
+		id := i.idxs[i.idx]
 		i.idx++
-		if prop != nil {
-			return propIterItem{name: name, value: prop}, i.next
+		items := i.a.items
+		for i.live > 0 && items[i.live-1].idx >= id {
+			i.live--
+		}
+		for i.live < len(items) && items[i.live].idx < id {
+			i.live++
+		}
+		if i.live < len(items) && items[i.live].idx == id {
+			if prop := items[i.live].value; prop != nil {
+				return propIterItem{name: asciiString(strconv.Itoa(int(id))), value: prop}, i.next
+			}
 		}
 	}
 
@@ -270,8 +284,15 @@ func (i *sparseArrayPropIter) next() (propIterItem, iterNextFunc) {
 }
 
 func (a *sparseArrayObject) iterateStringKeys() iterNextFunc {
+	idxs := make([]uint32, 0, len(a.items))
+	for _, item := range a.items {
+		if item.value != nil {
+			idxs = append(idxs, item.idx)
+		}
+	}
 	return (&sparseArrayPropIter{
-		a: a,
+		a:    a,
+		idxs: idxs,
 	}).next
 }
 
@@ -364,6 +385,7 @@ func (a *sparseArrayObject) _defineIdxProperty(idx uint32, desc PropertyDescript
 	if i < len(a.items) && a.items[i].idx == idx {
 		existing = a.items[i].value
 	}
+	_, wasProp := existing.(*valueProperty)
 	prop, ok := a.baseObject._defineOwnProperty("", func() unistring.String { return unistring.String(strconv.FormatUint(uint64(idx), 10)) }, existing, desc, throw)
 	if ok {
 		if idx >= a.length {
@@ -384,13 +406,23 @@ func (a *sparseArrayObject) _defineIdxProperty(idx uint32, desc PropertyDescript
 					a.lenValue = nil
 				}
 			} else {
-				a.val.self.(*arrayObject).values[idx] = prop
+				ar := a.val.self.(*arrayObject)
+				ar.values[idx] = prop
+				ar.objCount++
+				if _, ok := prop.(*valueProperty); ok {
+					ar.propValueCount++
+				}
+				return true
 			}
 		} else {
 			a.items[i].value = prop
 		}
 		if _, ok := prop.(*valueProperty); ok {
-			a.propValueCount++
+			if !wasProp {
+				a.propValueCount++
+			}
+		} else if wasProp {
+			a.propValueCount--
 		}
 	}
 	return ok

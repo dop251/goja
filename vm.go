@@ -535,6 +535,13 @@ func intToValue(i int64) Value {
 	if i >= -maxInt && i <= maxInt {
 		return valueInt(i)
 	}
+	// maxInt+1 is rounded to maxInt when converted to float
+	if i == maxInt+1 {
+		return valueInt(maxInt)
+	}
+	if i == -(maxInt + 1) {
+		return valueInt(-maxInt)
+	}
 	return valueFloat(i)
 }
 
@@ -858,7 +865,13 @@ func getFuncName(stack []Value, sb int) unistring.String {
 	return ""
 }
 
-func (vm *vm) captureStack(stack []StackFrame, ctxOffset int) []StackFrame {
+func (vm *vm) captureStack(stack []StackFrame, depth int) []StackFrame {
+	if depth <= 0 {
+		depth = math.MaxInt
+	}
+	if stack == nil {
+		stack = make([]StackFrame, 0, min(depth, len(vm.callStack)+1))
+	}
 	// Unroll the context stack
 	if vm.prg != nil || vm.sb > 0 {
 		var funcName unistring.String
@@ -868,8 +881,10 @@ func (vm *vm) captureStack(stack []StackFrame, ctxOffset int) []StackFrame {
 			funcName = getFuncName(vm.stack, vm.sb)
 		}
 		stack = append(stack, StackFrame{prg: vm.prg, pc: vm.pc, funcName: funcName})
+		depth--
 	}
-	for i := len(vm.callStack) - 1; i > ctxOffset-1; i-- {
+	ctxOffset := max(len(vm.callStack)-depth, 0)
+	for i := len(vm.callStack) - 1; i >= ctxOffset; i-- {
 		frame := &vm.callStack[i]
 		if frame.prg != nil || frame.sb > 0 {
 			var funcName unistring.String
@@ -879,30 +894,35 @@ func (vm *vm) captureStack(stack []StackFrame, ctxOffset int) []StackFrame {
 				funcName = getFuncName(vm.stack, frame.sb)
 			}
 			stack = append(stack, StackFrame{prg: vm.callStack[i].prg, pc: frame.pc, funcName: funcName})
+			depth--
 		}
 	}
-	if ctxOffset == 0 && vm.curAsyncRunner != nil {
-		stack = vm.captureAsyncStack(stack, vm.curAsyncRunner)
+	if vm.curAsyncRunner != nil {
+		stack = vm.captureAsyncStack(stack, vm.curAsyncRunner, depth)
 	}
 	return stack
 }
 
-func (vm *vm) captureAsyncStack(stack []StackFrame, runner *asyncRunner) []StackFrame {
-	if promise, _ := runner.promiseCap.promise.self.(*Promise); promise != nil {
-		if len(promise.fulfillReactions) == 1 {
-			if r := promise.fulfillReactions[0].asyncRunner; r != nil {
-				ctx := &r.gen.ctx
-				if ctx.prg != nil || ctx.sb > 0 {
-					var funcName unistring.String
-					if prg := ctx.prg; prg != nil {
-						funcName = prg.funcName
-					} else {
-						funcName = getFuncName(ctx.stack, 1)
-					}
-					stack = append(stack, StackFrame{prg: ctx.prg, pc: ctx.pc, funcName: funcName})
-				}
-				stack = vm.captureAsyncStack(stack, r)
+func (vm *vm) captureAsyncStack(stack []StackFrame, runner *asyncRunner, depth int) []StackFrame {
+	for depth > 0 {
+		promise, _ := runner.promiseCap.promise.self.(*Promise)
+		if promise == nil || len(promise.fulfillReactions) != 1 {
+			break
+		}
+		runner = promise.fulfillReactions[0].asyncRunner
+		if runner == nil {
+			break
+		}
+		ctx := &runner.gen.ctx
+		if ctx.prg != nil || ctx.sb > 0 {
+			var funcName unistring.String
+			if prg := ctx.prg; prg != nil {
+				funcName = prg.funcName
+			} else {
+				funcName = getFuncName(ctx.stack, 1)
 			}
+			stack = append(stack, StackFrame{prg: ctx.prg, pc: ctx.pc, funcName: funcName})
+			depth--
 		}
 	}
 
@@ -1118,6 +1138,17 @@ var loadUndef _loadUndef
 
 func (_loadUndef) exec(vm *vm) {
 	vm.push(_undefined)
+	vm.pc++
+}
+
+type _insertUndefThis struct{}
+
+var insertUndefThis _insertUndefThis
+
+// inserts undefined (as 'this') below the callee, which is at the top of the stack
+func (_insertUndefThis) exec(vm *vm) {
+	vm.push(vm.stack[vm.sp-1])
+	vm.stack[vm.sp-2] = _undefined
 	vm.pc++
 }
 
@@ -1776,7 +1807,7 @@ func (_inc) exec(vm *vm) {
 	case valueInt:
 		v = intToValue(int64(n + 1))
 	default:
-		v = valueFloat(n.ToFloat() + 1)
+		v = floatToValue(n.ToFloat() + 1)
 	}
 
 	vm.stack[vm.sp-1] = v
@@ -1796,7 +1827,7 @@ func (_dec) exec(vm *vm) {
 	case valueInt:
 		v = intToValue(int64(n - 1))
 	default:
-		v = valueFloat(n.ToFloat() - 1)
+		v = floatToValue(n.ToFloat() - 1)
 	}
 
 	vm.stack[vm.sp-1] = v
@@ -3756,7 +3787,8 @@ func (n loadDynamicCallee) exec(vm *vm) {
 	if val == nil {
 		val = vm.getGlobalBinding(name)
 		if val == nil {
-			val = valueUnresolved{r: vm.r, ref: name}
+			vm.throw(vm.r.newReferenceError(name))
+			return
 		}
 	}
 	if callee != nil {
@@ -3842,12 +3874,42 @@ func (_boxThis) exec(vm *vm) {
 
 var variadicMarker Value = newSymbol(asciiString("[variadic marker]"))
 
-type _startVariadic struct{}
+// startVariadicSuper pushes the variadic marker for a super() call, where there is no callee on the stack.
+type _startVariadicSuper struct{}
 
-var startVariadic _startVariadic
+var startVariadicSuper _startVariadicSuper
 
-func (_startVariadic) exec(vm *vm) {
-	vm.push(variadicMarker)
+func (_startVariadicSuper) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp] = variadicMarker
+	vm.sp = sp + 1
+	vm.pc++
+}
+
+// startVariadicNew inserts the variadic marker below the callee.
+type _startVariadicNew struct{}
+
+var startVariadicNew _startVariadicNew
+
+func (_startVariadicNew) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp], vm.stack[sp-1] = vm.stack[sp-1], variadicMarker
+	vm.sp = sp + 1
+	vm.pc++
+}
+
+// startVariadicCall inserts the variadic marker below 'this' and the callee.
+type _startVariadicCall struct{}
+
+var startVariadicCall _startVariadicCall
+
+func (_startVariadicCall) exec(vm *vm) {
+	sp := vm.sp
+	vm.stack.expand(sp)
+	vm.stack[sp], vm.stack[sp-1], vm.stack[sp-2] = vm.stack[sp-1], vm.stack[sp-2], variadicMarker
+	vm.sp = sp + 1
 	vm.pc++
 }
 
@@ -5125,7 +5187,7 @@ func (_throw) exec(vm *vm) {
 	}
 
 	if ex.stack == nil {
-		ex.stack = vm.captureStack(make([]StackFrame, 0, len(vm.callStack)+1), 0)
+		ex.stack = vm.captureStack(nil, 0)
 	}
 
 	if ex = vm.handleThrow(ex); ex != nil {
@@ -6259,7 +6321,7 @@ func (vm *vm) exceptionFromValue(x interface{}) *Exception {
 		return nil
 	}
 	if ex.stack == nil {
-		ex.stack = vm.captureStack(make([]StackFrame, 0, len(vm.callStack)+1), 0)
+		ex.stack = vm.captureStack(nil, 0)
 	}
 	return ex
 }

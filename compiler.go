@@ -90,6 +90,7 @@ type compiler struct {
 	codeScratchpad []instruction
 
 	stringCache map[unistring.String]Value
+	dummyMode   bool
 }
 
 type binding struct {
@@ -117,17 +118,26 @@ func (b *binding) getAccessPointsForScope(s *scope) *[]int {
 }
 
 func (b *binding) markAccessPointAt(pos int) {
+	if b.scope.c.dummyMode {
+		return
+	}
 	scope := b.scope.c.scope
 	m := b.getAccessPointsForScope(scope)
 	*m = append(*m, pos-scope.base)
 }
 
 func (b *binding) markAccessPointAtScope(scope *scope, pos int) {
+	if b.scope.c.dummyMode {
+		return
+	}
 	m := b.getAccessPointsForScope(scope)
 	*m = append(*m, pos-scope.base)
 }
 
 func (b *binding) markAccessPoint() {
+	if b.scope.c.dummyMode {
+		return
+	}
 	scope := b.scope.c.scope
 	m := b.getAccessPointsForScope(scope)
 	*m = append(*m, len(scope.prg.code)-scope.base)
@@ -180,6 +190,8 @@ func (b *binding) emitSetP() {
 	if b.isConst {
 		if b.isStrict || b.scope.c.scope.strict {
 			b.scope.c.emit(throwAssignToConst)
+		} else {
+			b.scope.c.emit(pop)
 		}
 		return
 	}
@@ -265,6 +277,9 @@ func (b *binding) emitResolveVar(strict bool) {
 }
 
 func (b *binding) moveToStash() {
+	if b.scope.c.dummyMode {
+		return
+	}
 	if b.isArg && !b.scope.argsInStash {
 		b.scope.moveArgsToStash()
 	} else {
@@ -322,6 +337,7 @@ type block struct {
 	breaking   *block // set when the 'finally' block is an empty break statement sequence
 	needResult bool
 	async      bool // for-await loop
+	loopLabel  bool // blockLabel only: the labelled statement is a loop with more than one label
 }
 
 func (c *compiler) leaveScopeBlock(enter *enterBlock) {
@@ -377,8 +393,10 @@ func (c *compiler) newScope() {
 
 func (c *compiler) newBlockScope() {
 	c.newScope()
-	if outer := c.scope.outer; outer != nil {
-		outer.nested = append(outer.nested, c.scope)
+	if !c.dummyMode {
+		if outer := c.scope.outer; outer != nil {
+			outer.nested = append(outer.nested, c.scope)
+		}
 	}
 	c.scope.base = len(c.p.code)
 }
@@ -476,27 +494,35 @@ func (p *Program) addSrcMap(srcPos int) {
 	p.srcMap = append(p.srcMap, srcMapItem{pc: len(p.code), srcPos: srcPos})
 }
 
-func (s *scope) lookupName(name unistring.String) (binding *binding, noDynamics bool) {
+func (s *scope) lookupName(name unistring.String) (res *binding, noDynamics bool) {
 	noDynamics = true
 	toStash := false
 	for curScope := s; ; curScope = curScope.outer {
 		if curScope.outer != nil {
-			binding = curScope.boundNames[name]
+			res = curScope.boundNames[name]
 		}
 
-		if binding == nil && name == "arguments" && curScope.funcType != funcNone && curScope.funcType != funcArrow {
+		if res == nil && name == "arguments" && curScope.funcType != funcNone && curScope.funcType != funcArrow {
 			if curScope.funcType == funcClsInit {
 				s.c.throwSyntaxError(0, "'arguments' is not allowed in class field initializer or static initialization block")
 			}
 			if curScope.outer != nil {
-				curScope.argsNeeded = true
-				binding, _ = curScope.bindName(name)
+				if s.c.dummyMode {
+					res = &binding{
+						scope: curScope,
+						name:  name,
+						isVar: true,
+					}
+				} else {
+					curScope.argsNeeded = true
+					res, _ = curScope.bindName(name)
+				}
 			}
 		}
 
-		if binding != nil {
-			if toStash && !binding.inStash {
-				binding.moveToStash()
+		if res != nil {
+			if toStash && !res.inStash {
+				res.moveToStash()
 			}
 			return
 		}
@@ -618,6 +644,9 @@ func (s *scope) nearestThis() *scope {
 }
 
 func (s *scope) finaliseVarAlloc(stackOffset int) (stashSize, stackSize int) {
+	if s.c.dummyMode {
+		return 0, 0
+	}
 	argsInStash := false
 	if f := s.nearestFunction(); f != nil {
 		argsInStash = f.argsInStash
@@ -1357,25 +1386,20 @@ func (c *compiler) checkIdentifierLName(name unistring.String, offset int) {
 // constant falsy condition 'if' branch or a loop (i.e 'if (false) { ... } or while (false) { ... }).
 // Such code should not be included in the final compilation result as it's never called, but it must
 // still produce compilation errors if there are any.
-// TODO: make sure variable lookups do not de-optimise parent scopes
 func (c *compiler) enterDummyMode() (leaveFunc func()) {
-	savedBlock, savedProgram := c.block, c.p
-	if savedBlock != nil {
-		c.block = &block{
-			typ:      savedBlock.typ,
-			label:    savedBlock.label,
-			outer:    savedBlock.outer,
-			breaking: savedBlock.breaking,
+	if !c.dummyMode {
+		c.dummyMode = true
+		// If leaveFunc is deferred and a nested function has a syntax error, c.p is still the nested program.
+		p := c.p
+		pos := len(p.code)
+		srcMapLen := len(p.srcMap)
+		return func() {
+			p.code = p.code[:pos]
+			p.srcMap = p.srcMap[:srcMapLen]
+			c.dummyMode = false
 		}
 	}
-	c.p = &Program{
-		src: c.p.src,
-	}
-	c.newScope()
-	return func() {
-		c.block, c.p = savedBlock, savedProgram
-		c.popScope()
-	}
+	return func() {}
 }
 
 func (c *compiler) compileStatementDummy(statement ast.Statement) {

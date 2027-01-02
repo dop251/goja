@@ -391,6 +391,9 @@ func TestEscapeInvalidUtf16(t *testing.T) {
 	if s := escapeInvalidUtf16(unicodeStringFromRunes([]rune{'t', '\\', 0xD800, 'p'})); s != `t\\\ud800p` {
 		t.Fatal(s)
 	}
+	if s := escapeInvalidUtf16(unicodeStringFromRunes([]rune{0xD800, '\\', 0xDC00, 'p'})); s != `\ud800\\\udc00p` {
+		t.Fatal(s)
+	}
 }
 
 func TestRegexpAssertion(t *testing.T) {
@@ -1139,6 +1142,13 @@ func TestRegexpLegacyOctalEscape(t *testing.T) {
 	assert.sameValue(/[\400]+/.exec("\x10 0")[0], " 0");
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestRegexpNestingDepth(t *testing.T) {
+	testScriptWithTestLib(`
+	assert.throws(SyntaxError, () => new RegExp("(".repeat(1e6) + ")".repeat(1e6)));
+	assert.sameValue(new RegExp("(".repeat(1000) + "a" + ")".repeat(1000)).exec("a").length, 1001);
+	`, _undefined, t)
 }
 
 func TestRegexpStickyReplaceLastIndexPastEnd(t *testing.T) {

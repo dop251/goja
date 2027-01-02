@@ -376,6 +376,10 @@ func TestParserErr(t *testing.T) {
 
 		test("switch (abc) { default: continue; }", "(anonymous): Line 1:25 Illegal continue statement")
 
+		test("switch (abc) {", "(anonymous): Line 1:15 Unexpected end of input")
+
+		test("switch (abc) { case 1: def;", "(anonymous): Line 1:28 Unexpected end of input")
+
 		test("do { abc } *", "(anonymous): Line 1:12 Unexpected token *")
 
 		test("while (true) { break abc; }", "(anonymous): Line 1:16 Undefined label 'abc'")
@@ -1817,6 +1821,35 @@ func TestParsePrivateConstructorMethod(t *testing.T) {
 		`class C { constructor() {} #x() {} }`,
 	}
 	for _, src := range validCases {
+		if _, err := ParseFile(nil, "", src, 0); err != nil {
+			t.Errorf("%s: unexpected error: %v", src, err)
+		}
+	}
+}
+
+func TestParseClassFieldInitializer(t *testing.T) {
+	for _, src := range []string{
+		`async function f() { class C { a = await 1; } }`,
+		`async function f() { class C { static a = await 1; } }`,
+		`async function f() { class C { [await 1] = await 1; } }`,
+		`async () => class { a = await 1 }`,
+		`function* g() { class C { a = yield 1; } }`,
+		`function* g() { class C { a = [yield 1]; } }`,
+		`class C { a = 1, 2 }`,
+		`class C { a = 1, b }`,
+	} {
+		if _, err := ParseFile(nil, "", src, 0); err == nil {
+			t.Errorf("%s: expected an error", src)
+		}
+	}
+
+	for _, src := range []string{
+		`async function f() { class C { [await 1] = 1; a = async () => await 1; } await 1; }`,
+		`async function f() { class C { a = await; b = await + 1; } }`,
+		`function* g() { class C { [yield 1] = 1; a = function*() { yield 1; }; } yield 1; }`,
+		`for (var i = class { a = "b" in {} }; ; ) {}`,
+		`class C { a = (1, 2); b = c => c }`,
+	} {
 		if _, err := ParseFile(nil, "", src, 0); err != nil {
 			t.Errorf("%s: unexpected error: %v", src, err)
 		}

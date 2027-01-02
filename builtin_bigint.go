@@ -267,6 +267,11 @@ func (r *Runtime) bigintproto_toString(call FunctionCall) Value {
 	return asciiString(x.Text(radixMV))
 }
 
+func (r *Runtime) bigintproto_toLocaleString(call FunctionCall) Value {
+	// The parameters are reserved for ECMA-402 (locales, options), they are not a radix.
+	return r.bigintproto_toString(FunctionCall{This: call.This})
+}
+
 func (r *Runtime) bigint_asIntN(call FunctionCall) Value {
 	bits := r.toIndex64(toNumberValue(call.Argument(0)))
 	bigint := toBigInt(call.Argument(1))
@@ -355,7 +360,7 @@ func createBigIntProtoTemplate() *objectTemplate {
 
 	t.putStr("constructor", func(r *Runtime) Value { return valueProp(r.getBigInt(), true, false, true) })
 
-	t.putStr("toLocaleString", func(r *Runtime) Value { return r.methodProp(r.bigintproto_toString, "toLocaleString", 0) })
+	t.putStr("toLocaleString", func(r *Runtime) Value { return r.methodProp(r.bigintproto_toLocaleString, "toLocaleString", 0) })
 	t.putStr("toString", func(r *Runtime) Value { return r.methodProp(r.bigintproto_toString, "toString", 0) })
 	t.putStr("valueOf", func(r *Runtime) Value { return r.methodProp(r.bigintproto_valueOf, "valueOf", 0) })
 	t.putSym(SymToStringTag, func(r *Runtime) Value { return valueProp(asciiString("BigInt"), false, false, true) })

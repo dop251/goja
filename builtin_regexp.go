@@ -127,54 +127,55 @@ func escapeInvalidUtf16(s String) string {
 	if imported, ok := s.(*importedString); ok {
 		return imported.s
 	}
-	if ascii, ok := s.(asciiString); ok {
-		return ascii.String()
+	a, u := devirtualizeString(s)
+	if u == nil {
+		return string(a)
 	}
 	var sb strings.Builder
-	rd := &lenientUtf16Decoder{utf16Reader: s.utf16Reader()}
-	pos := 0
-	utf8Size := 0
-	var utf8Buf [utf8.UTFMax]byte
-	for {
-		c, size, err := rd.ReadRune()
-		if err != nil {
-			break
+	writeEscapedUnicode(&sb, u)
+	return sb.String()
+}
+
+// writeEscapedUtf16 is the same as sb.WriteString(escapeInvalidUtf16(s)), but without the intermediate string
+func writeEscapedUtf16(sb *strings.Builder, s String) {
+	if imported, ok := s.(*importedString); ok {
+		sb.WriteString(imported.s)
+		return
+	}
+	a, u := devirtualizeString(s)
+	if u == nil {
+		sb.WriteString(string(a))
+		return
+	}
+	writeEscapedUnicode(sb, u)
+}
+
+func writeEscapedUnicode(sb *strings.Builder, u unicodeString) {
+	size := u.Length()
+	for _, c := range u[1:] {
+		if c >= utf8.RuneSelf {
+			size++
 		}
-		if utf16.IsSurrogate(c) {
-			if sb.Len() == 0 {
-				sb.Grow(utf8Size + 7)
-				hrd := s.Reader()
-				var c rune
-				for p := 0; p < pos; {
-					var size int
-					var err error
-					c, size, err = hrd.ReadRune()
-					if err != nil {
-						// will not happen
-						panic(fmt.Errorf("error while reading string head %q, pos: %d: %w", s.String(), pos, err))
-					}
-					sb.WriteRune(c)
-					p += size
-				}
-				if c == '\\' {
-					sb.WriteRune(c)
-				}
+		if c >= 0x800 {
+			size++
+		}
+	}
+	sb.Grow(size)
+	for i := 1; i < len(u); i++ {
+		c := u[i]
+		if !utf16.IsSurrogate(rune(c)) {
+			sb.WriteRune(rune(c))
+		} else if isUTF16FirstSurrogate(c) && i+1 < len(u) && isUTF16SecondSurrogate(u[i+1]) {
+			i++
+			sb.WriteRune(utf16.DecodeRune(rune(c), rune(u[i])))
+		} else {
+			if u[i-1] == '\\' {
+				sb.WriteByte('\\')
 			}
 			sb.WriteString(`\u`)
-			writeHex4(&sb, int(c))
-		} else {
-			if sb.Len() > 0 {
-				sb.WriteRune(c)
-			} else {
-				utf8Size += utf8.EncodeRune(utf8Buf[:], c)
-				pos += size
-			}
+			writeHex4(sb, int(c))
 		}
 	}
-	if sb.Len() > 0 {
-		return sb.String()
-	}
-	return s.String()
 }
 
 func compileRegexpFromValueString(patternStr String, flags string) (*regexpPattern, error) {

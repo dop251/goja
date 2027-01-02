@@ -383,3 +383,16 @@ func TestReadPropertyOfNullish(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestRoundedIntegerSameValue(t *testing.T) {
+	const SCRIPT = `
+		const a = 9007199254740992;
+		const b = 9007199254740993;
+		assert(Object.is(a, b));
+		assert(new Set([b]).has(a));
+		assert([a].includes(b));
+		assert(new Map([[-a, 1]]).get(-a - 1) === 1);
+		assert(!Object.is(a, 9007199254740994));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}

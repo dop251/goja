@@ -24,7 +24,10 @@ func (r *Runtime) toNumber(v Value) Value {
 			return _positiveZero
 		}
 	}
-	panic(r.NewTypeError("Value is not a number: %s", v))
+	// Do not format v into the message: formatting would run user-observable
+	// conversions (toString/valueOf/Symbol.toPrimitive, Proxy traps) on a
+	// non-number receiver, see https://tc39.es/ecma262/#sec-thisnumbervalue
+	panic(r.NewTypeError("Value is not a number"))
 }
 
 func (r *Runtime) numberproto_valueOf(call FunctionCall) Value {
@@ -92,6 +95,11 @@ func (r *Runtime) numberproto_toString(call FunctionCall) Value {
 	}
 
 	return asciiString(ftoa.FToBaseStr(num, radix))
+}
+
+func (r *Runtime) numberproto_toLocaleString(call FunctionCall) Value {
+	// The parameters are reserved for ECMA-402 (locales, options), they are not a radix.
+	return r.numberproto_toString(FunctionCall{This: call.This})
 }
 
 func (r *Runtime) numberproto_toFixed(call FunctionCall) Value {
@@ -211,7 +219,7 @@ func createNumberProtoTemplate() *objectTemplate {
 
 	t.putStr("toExponential", func(r *Runtime) Value { return r.methodProp(r.numberproto_toExponential, "toExponential", 1) })
 	t.putStr("toFixed", func(r *Runtime) Value { return r.methodProp(r.numberproto_toFixed, "toFixed", 1) })
-	t.putStr("toLocaleString", func(r *Runtime) Value { return r.methodProp(r.numberproto_toString, "toLocaleString", 0) })
+	t.putStr("toLocaleString", func(r *Runtime) Value { return r.methodProp(r.numberproto_toLocaleString, "toLocaleString", 0) })
 	t.putStr("toPrecision", func(r *Runtime) Value { return r.methodProp(r.numberproto_toPrecision, "toPrecision", 1) })
 	t.putStr("toString", func(r *Runtime) Value { return r.methodProp(r.numberproto_toString, "toString", 1) })
 	t.putStr("valueOf", func(r *Runtime) Value { return r.methodProp(r.numberproto_valueOf, "valueOf", 0) })

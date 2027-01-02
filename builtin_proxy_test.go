@@ -513,6 +513,76 @@ func TestProxy_proxy_defineProperty(t *testing.T) {
 	testScript(SCRIPT, asciiString("321tset"), t)
 }
 
+func TestProxy_proxy_defineProperty_descriptorCopy(t *testing.T) {
+	const SCRIPT = `
+	function check(define) {
+		var descriptor = { configurable: true, enumerable: true, writable: true, value: 1, extra: 2 };
+		var seen;
+		var proxy = new Proxy({}, {
+			defineProperty: function(target, key, desc) {
+				seen = desc;
+				desc.value = 99;
+				return true;
+			}
+		});
+		define(proxy, "x", descriptor);
+		return [Object.keys(seen).join(","), seen === descriptor, seen.extra, descriptor.value];
+	}
+
+	var expected = ["value,writable,enumerable,configurable", false, undefined, 1];
+	var actual = [check(Object.defineProperty), check(Reflect.defineProperty)];
+
+	var emptyDescriptor = {};
+	var emptySeen;
+	var emptyProxy = new Proxy({}, {
+		defineProperty: function(target, key, desc) {
+			emptySeen = desc;
+			return true;
+		}
+	});
+	Reflect.defineProperty(emptyProxy, "x", emptyDescriptor);
+
+	function checkOrder(define, descriptor) {
+		var seen;
+		var proxy = new Proxy({}, {
+			defineProperty: function(target, key, desc) {
+				seen = desc;
+				return true;
+			}
+		});
+		define(proxy, "x", descriptor);
+		return Object.keys(seen).join(",");
+	}
+
+	var accessorDescriptor = {
+		set: function() {}, configurable: true, get: function() {}, enumerable: true
+	};
+	var orderActual = [
+		checkOrder(Object.defineProperty, { extra: 2, configurable: true, enumerable: true, writable: true, value: 1 }),
+		checkOrder(Reflect.defineProperty, { extra: 2, configurable: true, enumerable: true, writable: true, value: 1 }),
+		checkOrder(Object.defineProperty, accessorDescriptor),
+		checkOrder(Reflect.defineProperty, accessorDescriptor),
+		checkOrder(Reflect.defineProperty, { writable: true }),
+		checkOrder(Reflect.defineProperty, {})
+	];
+	var orderExpected = [
+		"value,writable,enumerable,configurable",
+		"value,writable,enumerable,configurable",
+		"get,set,enumerable,configurable",
+		"get,set,enumerable,configurable",
+		"writable",
+		""
+	];
+
+	assert(deepEqual(actual, [expected, expected]));
+	assert.sameValue(Object.keys(emptySeen).length, 0);
+	assert.sameValue(emptySeen === emptyDescriptor, false);
+	assert(deepEqual(orderActual, orderExpected));
+	`
+
+	testScriptWithTestLibX(SCRIPT, _undefined, t)
+}
+
 func TestProxy_native_proxy_defineProperty(t *testing.T) {
 	const SCRIPT = `
 	Object.defineProperty(proxy, "foo", {
@@ -1697,6 +1767,27 @@ func TestProxy_trap_keeps_arguments(t *testing.T) {
 	assert.sameValue(new Proxy(Math.max, handler).apply(null, numbers), 3, "apply getter");
 	numbers.push(1, 2, 3);
 	assert(compareArray(Reflect.construct(new Proxy(Array, handler), numbers), [1, 2, 3]), "construct getter");
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+func TestProxyCallableHasInstance(t *testing.T) {
+	const SCRIPT = `
+	function C() {}
+	const proto = {};
+	const proxy = new Proxy(C, {
+		get(target, key, receiver) {
+			if (key === "prototype") {
+				return proto;
+			}
+			return Reflect.get(target, key, receiver);
+		}
+	});
+	assert.sameValue(Object.create(proto) instanceof proxy, true);
+	assert.sameValue(new C() instanceof proxy, false);
+	assert.sameValue(1 instanceof proxy, false);
+	assert.sameValue(Function.prototype[Symbol.hasInstance].call(new Proxy(C, {}), new C()), true);
+	assert.throws(TypeError, () => ({} instanceof new Proxy({}, {})));
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }

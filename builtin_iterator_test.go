@@ -470,3 +470,25 @@ func TestIteratorHelpersReceiver(t *testing.T) {
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
+
+func TestIteratorResultOwnProperties(t *testing.T) {
+	const SCRIPT = `
+	const iterator = [42].values();
+	const fail = () => { throw new Error("inherited setter called"); };
+	Object.defineProperties(Object.prototype, {
+		value: {set: fail, configurable: true},
+		done: {set: fail, configurable: true}
+	});
+	const first = iterator.next();
+	const last = iterator.next();
+	delete Object.prototype.value;
+	delete Object.prototype.done;
+
+	assert.sameValue(first.value, 42);
+	assert.sameValue(first.done, false);
+	assert.sameValue(Object.hasOwn(last, "value"), true);
+	assert.sameValue(last.value, undefined);
+	assert.sameValue(last.done, true);
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
