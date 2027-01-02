@@ -26,10 +26,17 @@ const (
 
 type valueStack []Value
 
+type indirectBinding struct {
+	stash *stash
+	idx   uint32
+	isVar bool
+}
+
 type stash struct {
 	values    []Value
 	extraArgs []Value
 	names     map[unistring.String]uint32
+	indirect  []*indirectBinding
 	obj       *Object
 
 	outer *stash
@@ -302,6 +309,34 @@ func (r *stashRefConst) set(v Value) {
 	if r.strictConst {
 		panic(errAssignToConst)
 	}
+}
+
+type indirectRef struct {
+	n  unistring.String
+	ib *indirectBinding
+}
+
+func (r *indirectRef) get() Value {
+	v := r.ib.stash.values[r.ib.idx]
+	if v == nil {
+		if r.ib.isVar {
+			return _undefined
+		}
+		panic(errAccessBeforeInit)
+	}
+	return v
+}
+
+func (r *indirectRef) set(v Value) {
+	panic(errAssignToConst)
+}
+
+func (r *indirectRef) init(v Value) {
+	panic(errAssignToConst)
+}
+
+func (r *indirectRef) refname() unistring.String {
+	return r.n
 }
 
 type objRef struct {
@@ -657,7 +692,20 @@ func (s *stash) getByName(name unistring.String, strict bool) (v Value, exists b
 		return nil, false
 	}
 	if idx, exists := s.names[name]; exists {
-		v := s.values[idx&^maskTyp]
+		slot := idx &^ maskTyp
+		if int(slot) < len(s.indirect) {
+			if ib := s.indirect[slot]; ib != nil {
+				v := ib.stash.values[ib.idx]
+				if v == nil {
+					if ib.isVar {
+						return _undefined, true
+					}
+					panic(errAccessBeforeInit)
+				}
+				return v, true
+			}
+		}
+		v := s.values[slot]
 		if v == nil {
 			if idx&maskVar == 0 {
 				panic(errAccessBeforeInit)
@@ -681,6 +729,15 @@ func (s *stash) getRefByName(name unistring.String, strict bool) ref {
 		}
 	} else {
 		if idx, exists := s.names[name]; exists {
+			slot := idx &^ maskTyp
+			if int(slot) < len(s.indirect) {
+				if ib := s.indirect[slot]; ib != nil {
+					return &indirectRef{
+						n:  name,
+						ib: ib,
+					}
+				}
+			}
 			if idx&maskVar == 0 {
 				if idx&maskConst == 0 {
 					return &stashRefLex{
@@ -3291,6 +3348,31 @@ func (g loadStashLex) exec(vm *vm) {
 	vm.pc++
 }
 
+// Load an imported module binding from stash (dereferencing live indirect binding)
+type loadStashImport uint32
+
+func (g loadStashImport) exec(vm *vm) {
+	level := int(g >> 24)
+	idx := uint32(g & 0x00FFFFFF)
+	stash := vm.stash
+	for i := 0; i < level; i++ {
+		stash = stash.outer
+	}
+
+	ib := stash.indirect[idx]
+	v := ib.stash.values[ib.idx]
+	if v == nil {
+		if ib.isVar {
+			v = _undefined
+		} else {
+			vm.throw(errAccessBeforeInit)
+			return
+		}
+	}
+	vm.push(v)
+	vm.pc++
+}
+
 // scan dynamic stashes up to the given level (encoded as 8 most significant bits of idx), if not found
 // return the indexed var binding value from stash
 type loadMixed struct {
@@ -3356,6 +3438,21 @@ func (g *loadMixedLex) exec(vm *vm) {
 		vm.push(_undefined)
 	}
 	if stash != nil {
+		if int(idx) < len(stash.indirect) {
+			if ib := stash.indirect[idx]; ib != nil {
+				v := ib.stash.values[ib.idx]
+				if v == nil {
+					if ib.isVar {
+						v = _undefined
+					} else {
+						vm.throw(errAccessBeforeInit)
+						return
+					}
+				}
+				vm.push(v)
+				goto end
+			}
+		}
 		v := stash.getByIdx(idx)
 		if v == nil {
 			vm.throw(errAccessBeforeInit)
@@ -3578,6 +3675,12 @@ func (r *resolveMixed) exec(vm *vm) {
 	}
 
 	if stash != nil {
+		if int(idx) < len(stash.indirect) {
+			if ib := stash.indirect[idx]; ib != nil {
+				ref = &indirectRef{n: r.name, ib: ib}
+				goto end
+			}
+		}
 		ref = newStashRef(r.typ, r.name, &stash.values, int(idx))
 		goto end
 	}

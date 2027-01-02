@@ -54,11 +54,17 @@ const (
 type options struct {
 	disableSourceMaps bool
 	sourceMapLoader   func(path string) ([]byte, error)
+	isModule          bool
 }
 
 // Option represents one of the options for the parser to use in the Parse methods. Currently supported are:
-// WithDisableSourceMaps and WithSourceMapLoader.
+// WithDisableSourceMaps, WithSourceMapLoader, and WithModule.
 type Option func(*options)
+
+// WithModule configures the parser to parse the source with the ECMAScript Module goal.
+func WithModule(opts *options) {
+	opts.isModule = true
+}
 
 // WithDisableSourceMaps is an option to disable source maps support. May save a bit of time when source maps
 // are not in use.
@@ -230,6 +236,9 @@ func (self *_parser) slice(idx0, idx1 file.Idx) string {
 func (self *_parser) parse() (*ast.Program, error) {
 	self.openScope()
 	defer self.closeScope()
+	if self.opts.isModule {
+		self.scope.allowAwait = true
+	}
 	self.next()
 	program := self.parseProgram()
 	if false {

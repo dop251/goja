@@ -43,7 +43,10 @@ const (
 	varTypeConst
 )
 
-const thisBindingName = " this" // must not be a valid identifier
+const (
+	thisBindingName          = " this"     // must not be a valid identifier
+	defaultExportBindingName = "*default*" // must not be a valid identifier
+)
 
 type CompilerError struct {
 	Message string
@@ -101,6 +104,7 @@ type binding struct {
 	isStrict     bool
 	isArg        bool
 	isVar        bool
+	isImport     bool
 	inStash      bool
 }
 
@@ -721,7 +725,11 @@ func (s *scope) finaliseVarAlloc(stackOffset int) (stashSize, stackSize int) {
 						case storeStackP:
 							*ap = storeStashP(idx)
 						case loadStackLex:
-							*ap = loadStashLex(idx)
+							if b.isImport {
+								*ap = loadStashImport(idx)
+							} else {
+								*ap = loadStashLex(idx)
+							}
 						case storeStackLex:
 							*ap = storeStashLex(idx)
 						case storeStackLexP:
