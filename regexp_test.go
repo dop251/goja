@@ -1378,3 +1378,13 @@ func BenchmarkRegexpSingleExec(b *testing.B) {
 	})
 
 }
+
+func TestRegexpDuplicateUFlagAndUnusedLiteral(t *testing.T) {
+	const SCRIPT = `
+	assert.throws(SyntaxError, () => new RegExp("a", "uu"));
+	assert.throws(SyntaxError, () => eval("/a/uu;"));
+	assert.throws(SyntaxError, () => eval("/\\u{110000}/u;"));
+	assert.throws(SyntaxError, () => eval("/a]/u;"));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
