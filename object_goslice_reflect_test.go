@@ -569,3 +569,69 @@ func TestGoSliceReflectDefinePropertyWithoutValue(t *testing.T) {
 	assert.sameValue(o[1], 42, "seal");
 	`, _undefined, t)
 }
+
+func TestGoSliceReflectNonWritableLengthAndNonExtensible(t *testing.T) {
+	t.Run("non-writable length", func(t *testing.T) {
+		vm := New()
+		s := []int{1, 2}
+		vm.Set("s", &s)
+		vm.testScriptWithTestLib(`
+		Object.defineProperty(s, "length", { writable: false });
+
+		let touched = false;
+		assert.throws(TypeError, () => {
+			"use strict";
+			s.length = { valueOf() { touched = true; return 1; } };
+		});
+		assert.sameValue(touched, false, "valueOf must not run when length is not writable");
+		assert.sameValue(s.length, 2, "length unchanged after strict shrink");
+
+		assert.sameValue(Reflect.set(s, "length", 1), false, "Reflect.set shrink");
+		assert.sameValue(Reflect.set(s, "length", 5), false, "Reflect.set grow");
+		assert.sameValue(Reflect.defineProperty(s, "length", { value: 1 }), false, "redefine shrink");
+		assert.sameValue(Reflect.defineProperty(s, "length", { value: 5 }), false, "redefine grow");
+		assert.sameValue(Reflect.defineProperty(s, "length", { value: 2 }), true, "redefine same length");
+
+		assert.throws(TypeError, () => { "use strict"; s[2] = 3; });
+		assert.throws(TypeError, () => { "use strict"; s["3"] = 4; });
+		assert.throws(TypeError, () => { "use strict"; s.push(3); });
+		assert.sameValue(Reflect.defineProperty(s, 2, { value: 3 }), false, "defineProperty idx");
+		assert.sameValue(Reflect.defineProperty(s, "3", { value: 4 }), false, "defineProperty str");
+		assert.sameValue(s.length, 2, "length still 2");
+
+		// Existing elements remain writable.
+		s[1] = 20;
+		assert.sameValue(s[1], 20, "existing element updated");
+		`, _undefined, t)
+		if len(s) != 2 || s[0] != 1 || s[1] != 20 {
+			t.Fatalf("unexpected slice state: %v", s)
+		}
+	})
+
+	t.Run("non-extensible", func(t *testing.T) {
+		vm := New()
+		s := []int{1, 2}
+		vm.Set("s", &s)
+		vm.testScriptWithTestLib(`
+		Object.preventExtensions(s);
+
+		assert.throws(TypeError, () => { "use strict"; s[2] = 3; });
+		assert.throws(TypeError, () => { "use strict"; s["3"] = 4; });
+		assert.throws(TypeError, () => { "use strict"; s.push(3); });
+		assert.throws(TypeError, () => { "use strict"; s.length = 5; });
+		assert.sameValue(Reflect.defineProperty(s, 2, { value: 3 }), false, "defineProperty idx");
+		assert.sameValue(Reflect.defineProperty(s, "3", { value: 4 }), false, "defineProperty str");
+		assert.sameValue(Reflect.defineProperty(s, "length", { value: 5 }), false, "redefine grow");
+		assert.sameValue(s.length, 2, "length unchanged");
+
+		// Updating an existing element and shrinking still succeed.
+		s[0] = 10;
+		assert.sameValue(s[0], 10, "existing element updated");
+		s.length = 1;
+		assert.sameValue(s.length, 1, "shrink allowed");
+		`, _undefined, t)
+		if len(s) != 1 || s[0] != 10 {
+			t.Fatalf("unexpected slice state: %v", s)
+		}
+	})
+}

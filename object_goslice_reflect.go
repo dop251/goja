@@ -1,8 +1,6 @@
 package goja
 
 import (
-	"math"
-	"math/bits"
 	"reflect"
 
 	"github.com/dop251/goja/unistring"
@@ -20,6 +18,9 @@ func (o *objectGoSliceReflect) init() {
 
 func (o *objectGoSliceReflect) _putIdx(idx int, v Value, throw bool) bool {
 	if idx >= o.fieldsValue.Len() {
+		if !checkGoSliceGrow(&o.baseObject, idx, o.lenWritable, throw) {
+			return false
+		}
 		o.grow(idx + 1)
 	}
 	return o.objectGoArrayReflect._putIdx(idx, v, throw)
@@ -61,11 +62,11 @@ func (o *objectGoSliceReflect) shrink(size int) {
 }
 
 func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
-	if bits.UintSize == 32 && v > math.MaxInt32 {
-		panic(rangeError("Integer value overflows 32-bit int"))
-	}
-	newLen := int(v)
 	curLen := o.fieldsValue.Len()
+	newLen, ok := checkGoSliceLength(&o.baseObject, curLen, v, o.lenWritable, throw)
+	if !ok {
+		return false
+	}
 	if newLen > curLen {
 		o.grow(newLen)
 	} else if newLen < curLen {
@@ -76,6 +77,9 @@ func (o *objectGoSliceReflect) putLength(v uint32, throw bool) bool {
 
 func (o *objectGoSliceReflect) setOwnStr(name unistring.String, val Value, throw bool) bool {
 	if name == "length" {
+		if !checkGoSliceLengthWritable(o.val.runtime, o.lenWritable, throw) {
+			return false
+		}
 		return o.putLength(o.val.runtime.toLengthUint32(val), throw)
 	}
 	return o.objectGoArrayReflect.setOwnStr(name, val, throw)
