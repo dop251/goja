@@ -127,6 +127,11 @@ type asyncArrowFuncObject struct {
 
 type nativeFuncObject struct {
 	baseFuncObject
+
+	// nativeF and nativeConstruct are callFn and constructFn counted against the call stack limit (see
+	// vm.nativeCallDepth), made once they are first handed to native code.
+	nativeF         func(FunctionCall) Value
+	nativeConstruct func(args []Value, newTarget *Object) *Object
 }
 
 // iteratorNextFunction contains a special shortcut which can be used to get the next iterator result without
@@ -786,6 +791,26 @@ func (f *nativeFuncObject) defaultConstruct(ccall func(ConstructorCall) *Object,
 		return ret
 	}
 	return obj
+}
+
+func (f *nativeFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
+	if f.callFn != nil {
+		if f.nativeF == nil {
+			f.nativeF = f.val.runtime.vm.nativeCallable(f.callFn)
+		}
+		return f.nativeF, true
+	}
+	return nil, false
+}
+
+func (f *nativeFuncObject) assertConstructor() func(args []Value, newTarget *Object) *Object {
+	if f.constructFn == nil {
+		return nil
+	}
+	if f.nativeConstruct == nil {
+		f.nativeConstruct = f.val.runtime.vm.nativeConstructor(f.constructFn)
+	}
+	return f.nativeConstruct
 }
 
 func (f *nativeFuncObject) vmCall(vm *vm, n int) {

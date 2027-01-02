@@ -959,8 +959,10 @@ func (r *Runtime) builtin_newBoolean(args []Value, proto *Object) *Object {
 	return r.newPrimitiveObject(v, proto, classBoolean)
 }
 
+// builtin_new calls one of the built-in constructors on behalf of the runtime. The call is not counted against the call
+// stack limit, because the runtime must be able to create an error when the limit has been reached.
 func (r *Runtime) builtin_new(construct *Object, args []Value) *Object {
-	return r.toConstructor(construct)(nilSafeArgs(args), construct)
+	return construct.self.(*nativeFuncObject).constructFn(nilSafeArgs(args), construct)
 }
 
 func (r *Runtime) builtin_thrower(call FunctionCall) Value {
@@ -2257,6 +2259,12 @@ func isNilable(kind reflect.Kind) bool {
 }
 
 func (r *Runtime) toReflectValue(v Value, dst reflect.Value, ctx *objectExportCtx) error {
+	if obj, ok := v.(*Object); ok {
+		if ex := ctx.enter(obj); ex != nil {
+			return ex
+		}
+		defer ctx.leave()
+	}
 	typ := dst.Type()
 
 	if typ == typeValue {
@@ -2583,12 +2591,25 @@ func (r *Runtime) wrapJSFunc(fn Callable, typ reflect.Type) func(args []reflect.
 // (such as 'length' or [Symbol.iterator]). This means exporting them to slice types works, however
 // exporting a proxied Map into a map type does not produce its contents, because the Proxy is not recognised
 // as a Map. Same applies to a proxied Set.
-func (r *Runtime) ExportTo(v Value, target interface{}) error {
+func (r *Runtime) ExportTo(v Value, target interface{}) (err error) {
 	tval := reflect.ValueOf(target)
 	if tval.Kind() != reflect.Ptr || tval.IsNil() {
 		return errors.New("target must be a non-nil pointer")
 	}
-	return r.toReflectValue(v, tval.Elem(), &objectExportCtx{})
+	ctx := &objectExportCtx{}
+	defer func() {
+		// Exporting into an interface goes through Export, which panics when the value is nested too deeply.
+		if ctx.tooDeep == nil {
+			return
+		}
+		if x := recover(); x != nil {
+			if ex, ok := x.(*Exception); !ok || ex != ctx.tooDeep {
+				panic(x)
+			}
+			err = ctx.tooDeep
+		}
+	}()
+	return r.toReflectValue(v, tval.Elem(), ctx)
 }
 
 // GlobalObject returns the global object.
@@ -2652,6 +2673,12 @@ func (r *Runtime) SetParserOptions(opts ...parser.Option) {
 // SetMaxCallStackSize sets the maximum function call depth. When exceeded, a *StackOverflowError is thrown and
 // returned by RunProgram or by a Callable call. This is useful to prevent memory exhaustion caused by an
 // infinite recursion. The default value is math.MaxInt32.
+//
+// Calls that native functions make to other native functions (e.g. a getter, toString or valueOf that is a built-in,
+// a bound function's target, or Reflect.apply) count against the same limit, as they recurse in Go and would
+// otherwise overflow the goroutine stack, which cannot be recovered from. Exceeding it with such a call throws a
+// RangeError, which JavaScript code can catch. The limit also bounds how deeply Object.Export and ExportTo descend
+// into nested objects.
 // This method (as the rest of the Set* methods) is not safe for concurrent use and may only be called
 // from the vm goroutine or when the vm is not running.
 func (r *Runtime) SetMaxCallStackSize(size int) {
@@ -2661,7 +2688,8 @@ func (r *Runtime) SetMaxCallStackSize(size int) {
 // New is an equivalent of the 'new' operator allowing to call it directly from Go.
 func (r *Runtime) New(construct Value, args ...Value) (o *Object, err error) {
 	err = r.try(func() {
-		o = r.builtin_new(r.toObject(construct), args)
+		c := r.toObject(construct)
+		o = r.toConstructor(c)(nilSafeArgs(args), c)
 	})
 	return
 }
@@ -3257,14 +3285,17 @@ func nilSafeArgs(args []Value) []Value {
 }
 
 func isArray(object *Object) bool {
-	self := object.self
-	if proxy, ok := self.(*proxyObject); ok {
+	for {
+		proxy, ok := object.self.(*proxyObject)
+		if !ok {
+			break
+		}
 		if proxy.target == nil {
 			panic(typeError("Cannot perform 'IsArray' on a proxy that has been revoked"))
 		}
-		return isArray(proxy.target)
+		object = proxy.target
 	}
-	switch self.className() {
+	switch object.self.className() {
 	case classArray:
 		return true
 	default:

@@ -34,8 +34,11 @@ func (h *iteratorHelperObject) nextResult(_ Value) (Value, bool) {
 	case iteratorHelperCompleted:
 		return _undefined, false
 	}
+	// Helpers can be chained, and the underlying helper is called directly.
+	r.vm.enterNative()
 	h.state = iteratorHelperExecuting
 	defer func() {
+		r.vm.leaveNative()
 		if h.state == iteratorHelperExecuting {
 			h.state = iteratorHelperCompleted
 		}
