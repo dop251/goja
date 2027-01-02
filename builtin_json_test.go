@@ -48,6 +48,77 @@ func TestJSONMarshalObjectCircular(t *testing.T) {
 	}
 }
 
+func TestJSONStringifyMaxCallStackSize(t *testing.T) {
+	for _, tc := range []struct{ name, script string }{
+		{"toJSON", `
+			let n = 0;
+			const o = {toJSON() { return ++n < 1000 ? {a: o} : 1 }};
+			JSON.stringify(o)`},
+		{"replacer", `
+			let n = 0;
+			JSON.stringify({}, () => ++n < 1000 ? {a: 1} : 1)`},
+		{"nested objects", `
+			let o = {};
+			for (let i = 0; i < 1000; i++) o = {a: o};
+			JSON.stringify(o)`},
+		{"nested arrays", `
+			let a = [];
+			for (let i = 0; i < 1000; i++) a = [a];
+			JSON.stringify(a)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := New()
+			vm.SetMaxCallStackSize(100)
+			_, err := vm.RunString(tc.script)
+			var ex *Exception
+			if !errors.As(err, &ex) || !strings.HasPrefix(ex.Error(), "RangeError: Maximum call stack size exceeded") {
+				t.Fatalf("expected a RangeError, got %T: %v", err, err)
+			}
+			v, err := vm.RunString(`JSON.stringify({a: [1]})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := v.String(); s != `{"a":[1]}` {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+
+func TestJSONMarshalMaxCallStackSize(t *testing.T) {
+	vm := New()
+	vm.SetMaxCallStackSize(100)
+	v, err := vm.RunString(`
+	let o = {};
+	for (let i = 0; i < 1000; i++) o = {a: o};
+	o
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = json.Marshal(v)
+	var ex *Exception
+	if !errors.As(err, &ex) || !strings.HasPrefix(ex.Error(), "RangeError: Maximum call stack size exceeded") {
+		t.Fatalf("expected a RangeError, got %T: %v", err, err)
+	}
+}
+
+func TestJSONStringifyWithinMaxCallStackSize(t *testing.T) {
+	vm := New()
+	vm.SetMaxCallStackSize(100)
+	v, err := vm.RunString(`
+	let a = [];
+	for (let i = 0; i < 90; i++) a = [a];
+	JSON.stringify(a)
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, exp := v.String(), strings.Repeat("[", 91)+strings.Repeat("]", 91); s != exp {
+		t.Fatal(s)
+	}
+}
+
 func TestJSONStringifyCircularWrappedGo(t *testing.T) {
 	type CircularType struct {
 		Self *CircularType

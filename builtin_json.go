@@ -376,6 +376,10 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 			ctx.buf.WriteString(value1.self.getStr("rawJSON", nil).String())
 			return true
 		}
+		// Nested values recurse in Go without pushing a context onto vm.callStack.
+		if vm := ctx.r.vm; len(vm.callStack)+len(ctx.stack) > vm.maxCallStackSize {
+			panic(rangeError("Maximum call stack size exceeded"))
+		}
 		for _, object := range ctx.stack {
 			if value1.SameAs(object) {
 				ctx.r.typeErrorResult(true, "Converting circular structure to JSON")

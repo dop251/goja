@@ -2652,6 +2652,8 @@ func (r *Runtime) SetParserOptions(opts ...parser.Option) {
 // SetMaxCallStackSize sets the maximum function call depth. When exceeded, a *StackOverflowError is thrown and
 // returned by RunProgram or by a Callable call. This is useful to prevent memory exhaustion caused by an
 // infinite recursion. The default value is math.MaxInt32.
+// The nesting depth of a value being serialised by JSON.stringify() or Object.MarshalJSON() counts towards the
+// limit too, but exceeding it there throws a RangeError, which scripts can catch.
 // This method (as the rest of the Set* methods) is not safe for concurrent use and may only be called
 // from the vm goroutine or when the vm is not running.
 func (r *Runtime) SetMaxCallStackSize(size int) {
